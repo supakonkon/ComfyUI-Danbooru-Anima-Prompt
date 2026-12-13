@@ -28,3 +28,17 @@ py/tags_embedding/
 
 # 预设标签缩略图不随仓库分发，用户可在界面里自己设置
 web/thumbs/*
+
+# Local UI state and generated thumbnails; never classify these as source changes.
+/py/_lang_cache.json
+/.gelbooru_lang.json
+/py/cdn_cache/
+/web/fav_thumbs/
+/web/live_thumbs/
+/web/combo_thumbs/
+/prompt_thumbs/
+/popup_bgs/
+/fav_thumb_settings.json
+/artist_live_thumbs.json
+/character_cards.json
+/prompt_model_tags.json
