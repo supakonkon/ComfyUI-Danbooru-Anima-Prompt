@@ -217,7 +217,7 @@ class DanbooruTagClassifier:
                     "multiline": True, "default": "",
                     "placeholder": "输入标签，用逗号或空格分隔"
                 }),
-                "分类模式": (["D站模式", "G站模式"], {"default": "D站模式"}),
+                "分类模式": (["Danbooru", "Gelbooru"], {"default": "Danbooru"}),
             },
             "optional": {
                 "启用API查询": ("BOOLEAN", {"default": True}),
@@ -240,7 +240,13 @@ class DanbooruTagClassifier:
     FUNCTION = "classify"
     CATEGORY = "Danbooru Anima"
 
-    def classify(self, 原始标签="", 分类模式="D站模式", 启用API查询=True, 使用本地数据库=True):
+    @classmethod
+    def VALIDATE_INPUTS(cls, 分类模式="Danbooru"):
+        if 分类模式 in ("Danbooru", "Gelbooru", "D站模式", "G站模式"):
+            return True
+        return "Unknown tag source"
+
+    def classify(self, 原始标签="", 分类模式="Danbooru", 启用API查询=True, 使用本地数据库=True):
         if not 原始标签 or not 原始标签.strip():
             return ("",) * 14
 

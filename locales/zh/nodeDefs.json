@@ -80,8 +80,8 @@
       "分类模式": {
         "name": "分类模式",
         "options": {
-          "D站模式": "D站模式",
-          "G站模式": "G站模式"
+          "Danbooru": "D站模式",
+          "Gelbooru": "G站模式"
         }
       },
       "启用API查询": {
@@ -167,7 +167,7 @@
       "safety_tag": {
         "name": "safety_tag",
         "options": {
-          "(无)": "(无)"
+          "(none)": "(无)"
         }
       },
       "meta_tags": {
@@ -194,8 +194,8 @@
       "underscore_mode": {
         "name": "underscore_mode",
         "options": {
-          "保留下划线": "保留下划线",
-          "转空格": "转空格"
+          "Keep underscores": "保留下划线",
+          "Convert to spaces": "转空格"
         }
       },
       "escape_parens": {

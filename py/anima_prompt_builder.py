@@ -54,8 +54,8 @@ class PromptCombinator:
                     "default": "year 2025",
                     "tooltip": "时间词：默认 year 2025（Anima 官方推荐保守时间）"
                 }),
-                "safety_tag": (["(无)", "safe", "sensitive", "nsfw", "explicit"], {
-                    "default": "(无)",
+                "safety_tag": (["(none)", "safe", "sensitive", "nsfw", "explicit"], {
+                    "default": "(none)",
                     "tooltip": "安全词：safe/sensitive/nsfw/explicit"
                 }),
                 "meta_tags": ("STRING", {
@@ -87,8 +87,8 @@ class PromptCombinator:
                     "default": "Anima",
                     "tooltip": "Aesthetic：去评分词；Anima：艺术家加@；Noob：艺术家不加@"
                 }),
-                "underscore_mode": (["保留下划线", "转空格"], {
-                    "default": "转空格",
+                "underscore_mode": (["Keep underscores", "Convert to spaces"], {
+                    "default": "Convert to spaces",
                     "tooltip": "转空格时自动跳过评分/评分/来源等保留前缀的标签"
                 }),
                 "escape_parens": ("BOOLEAN", {
@@ -109,6 +109,14 @@ class PromptCombinator:
     RETURN_NAMES = ("prompt",)
     FUNCTION = "convert"
     CATEGORY = "Danbooru Anima"
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, safety_tag="(none)", underscore_mode="Convert to spaces"):
+        if safety_tag not in ("(none)", "(无)", "safe", "sensitive", "nsfw", "explicit"):
+            return "Unknown rating"
+        if underscore_mode not in ("Keep underscores", "Convert to spaces", "保留下划线", "转空格"):
+            return "Unknown underscore mode"
+        return True
 
     def _process_single(self, tag_str, is_artist, model_type, underscore_mode, escape_parens, artist_at_prefix, separator):
         """处理单个分类的 tag 字符串：格式转换"""

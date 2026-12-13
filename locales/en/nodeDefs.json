@@ -80,8 +80,8 @@
       "分类模式": {
         "name": "Source",
         "options": {
-          "D站模式": "Danbooru",
-          "G站模式": "Gelbooru"
+          "Danbooru": "Danbooru",
+          "Gelbooru": "Gelbooru"
         }
       },
       "启用API查询": {
@@ -167,7 +167,7 @@
       "safety_tag": {
         "name": "Safety",
         "options": {
-          "(无)": "(none)"
+          "(none)": "(none)"
         }
       },
       "meta_tags": {
@@ -194,8 +194,8 @@
       "underscore_mode": {
         "name": "Underscores",
         "options": {
-          "保留下划线": "Keep underscores",
-          "转空格": "Convert to spaces"
+          "Keep underscores": "Keep underscores",
+          "Convert to spaces": "Convert to spaces"
         }
       },
       "escape_parens": {

@@ -1229,7 +1229,7 @@ app.registerExtension({
                 }
                 _semanticActive = !_semanticActive;
                 Object.assign(semBtn.style, _semanticActive ? _SEM_STYLE : _SEM_DEF_STYLE);
-                searchInput.placeholder = _semanticActive ? "🔮 输入中文/英文，语义匹配标签..." : "输入文字后按回车键即可模糊搜索";
+                searchInput.placeholder = animaTxt(_semanticActive ? "🔮 输入中文/英文，语义匹配标签..." : "输入文字后按回车键即可模糊搜索");
                 if (!_semanticActive) { acList.style.display = "none"; }
             };
 
@@ -1290,7 +1290,7 @@ app.registerExtension({
                         if (!btn) return;
                         var isFav = _favCache && _favCache.images && _favCache.images[pid];
                         btn.textContent = isFav ? "❤️" : "🤍";
-                        btn.title = isFav ? "取消收藏图片" : "收藏图片";
+                        btn.title = animaTxt(isFav ? "取消收藏图片" : "收藏图片");
                         btn.style.color = isFav ? "#f87171" : "var(--anima-ink)";
                     });
                 } catch(e) {}
@@ -1380,7 +1380,7 @@ dialog.onmouseup = () => {
                             mask.appendChild(box);
                             mask.onclick = (e) => { if (e.target === mask) mask.remove(); };
                             document.body.appendChild(mask);
-                        } catch (e) { alert('导入失败: ' + (e.message || e)); }
+                        } catch (e) { alert(animaTxt("导入失败: ") + (e.message || e)); }
                     };
                     inp.click();
                 });
@@ -1824,7 +1824,7 @@ dialog.onmouseup = () => {
                                     body: JSON.stringify({ action: 'reorder', category: catKey, pinned: pinned, order: order })
                                 }).then(function(r) { return r.json(); }).then(function(d) {
                                     if (!d || !d.success) {
-                                        alert('排序保存失败: ' + ((d && d.error) || ''));
+                                        alert(animaTxt("排序保存失败: ") + ((d && d.error) || ''));
                                         _refreshPopupData();
                                         return;
                                     }
@@ -1902,7 +1902,7 @@ dialog.onmouseup = () => {
                                 a.click();
                                 document.body.removeChild(a);
                                 URL.revokeObjectURL(a.href);
-                            } catch(ex) { alert("保存失败: " + (ex.message || ex)); }
+                            } catch(ex) { alert(animaTxt("保存失败: ") + (ex.message || ex)); }
                         }
                     });
                     const _closeBtn = $el("span", {
@@ -1969,7 +1969,7 @@ dialog.onmouseup = () => {
                                 body
                             }).then(r => r.json()).then(d => {
                                 if (d.success) { _selectedImgs.clear(); _refreshPopupData(); }
-                                else alert('移动失败: ' + (d.error || ''));
+                                else alert(animaTxt("移动失败: ") + (d.error || ''));
                             });
                         });
                     };
@@ -1997,12 +1997,12 @@ dialog.onmouseup = () => {
                                 }).then(r => r.json()).then(d => { if (d.success) _refreshPopupData(); else alert((isPinned ? '取消置顶' : '置顶') + '失败: ' + (d.error || '')); });
                             });
                             addItem('✏️ 重命名', () => {
-                                const newName = prompt('新名称：', fname);
+                                const newName = prompt(animaTxt("新名称："), fname);
                                 if (newName && newName.trim() && newName.trim() !== fname) {
                                     fetch('/danbooru_anima/favorites/folder', {
                                         method: 'POST', headers: {'Content-Type':'application/json'},
                                         body: JSON.stringify({ action: 'rename', category: catKey, name: fname, new_name: newName.trim() })
-                                    }).then(r => r.json()).then(d => { if (d.success) _refreshPopupData(); else alert('重命名失败: ' + (d.error || '')); });
+                                    }).then(r => r.json()).then(d => { if (d.success) _refreshPopupData(); else alert(animaTxt("重命名失败: ") + (d.error || '')); });
                                 }
                             });
                             addItem('🗑 删除（内容→临时）', () => {
@@ -2010,7 +2010,7 @@ dialog.onmouseup = () => {
                                 fetch('/danbooru_anima/favorites/folder', {
                                     method: 'POST', headers: {'Content-Type':'application/json'},
                                     body: JSON.stringify({ action: 'delete', category: catKey, name: fname })
-                                }).then(r => r.json()).then(d => { if (d.success) _refreshPopupData(); else alert('删除失败: ' + (d.error || '')); });
+                                }).then(r => r.json()).then(d => { if (d.success) _refreshPopupData(); else alert(animaTxt("删除失败: ") + (d.error || '')); });
                             });
                             const closeMenu = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click', closeMenu); } };
                             setTimeout(() => document.addEventListener('click', closeMenu), 10);
@@ -2739,7 +2739,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     const imgDel = e.target.closest('.db-img-del');
                     if (imgDel) {
                         const postId = imgDel.dataset.postid;
-                        if (!confirm('确认删除这张图片？')) return;
+                        if (!confirm(animaTxt("确认删除这张图片？"))) return;
                         await fetch('/danbooru_anima/favorites/remove', {
                             method: 'POST', headers: {'Content-Type':'application/json'},
                             body: JSON.stringify({ tag: postId, category: 'images' })
@@ -2886,7 +2886,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     }
                 });
             } catch (err) {
-                alert('⭐ 收藏夹错误: ' + (err?.message || err));
+                alert(animaTxt("⭐ 收藏夹错误: ") + (err?.message || err));
             }
             };
             const favBtn = $el('button', {
@@ -3022,7 +3022,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 if (normalItems.length < 6) {
                     const _q = tokenQ || (_acPick && _acPick.q) || "";
                     const btn = $el("div", {
-                        textContent: _semanticActive ? "🧠 语义搜索" : "☁️ 搜云端（语义匹配）",
+                        textContent: animaTxt(_semanticActive ? "🧠 语义搜索" : "☁️ 搜云端（语义匹配）"),
                         style: { padding: "6px 8px", cursor: "pointer", textAlign: "center", color: "#ce93d8", fontSize: "11px", borderTop: "1px solid var(--anima-line)" },
                         onclick: async () => {
                             if (!_vecReady) {
@@ -3392,7 +3392,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             a.download = "danbooru_" + (_u.split("/").pop() || "image.jpg");
                             document.body.appendChild(a); a.click();
                             URL.revokeObjectURL(a.href);
-                        } catch(ex) { alert("保存失败: " + ex.message); }
+                        } catch(ex) { alert(animaTxt("保存失败: ") + ex.message); }
                     };
                 }
             };
@@ -3856,7 +3856,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 const btnRow = $el("div", { style: { display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "12px" } });
                 // ── 图片排除输入 ──
                 const exclRow = $el("div", { style: { marginTop: "12px" } });
-                exclRow.innerHTML = '<div style="color:#f87171;font-size:12px;font-weight:bold;margin-bottom:4px;">⊘ 排除图片（含这些 tag 的图片不显示）</div>';
+                exclRow.innerHTML = '<div style="color:#f87171;font-size:12px;font-weight:bold;margin-bottom:4px;">' + animaTxt("⊘ 排除图片（含这些 tag 的图片不显示）") + '</div>';
                 const exclInput = $el("input", { type: "text", placeholder: "furry, ugly, bad...", value: _excludeImgTags,
                     style: { width: "100%", padding: "6px 8px", border: "1px solid var(--anima-line)", borderRadius: "4px", background: "linear-gradient(165deg,var(--anima-well) 0%,var(--anima-bg-deep) 72%)", color: "#e0e0e0", fontSize: "13px", outline: "none", boxSizing: "border-box" }
                 });
@@ -3936,7 +3936,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             if (pd.result) {
                                 clearInterval(pi);
                                 const d = pd.result;
-                                if (d.success) buildTableBtn.textContent = `✅ 新增 ${d['新增']} 条，共 ${d['总数']} 条`;
+                                if (d.success) buildTableBtn.textContent = `✅ ${animaTxt("新增")} ${d["新增"]} ${animaTxt("条，共")} ${d["总数"]} ${animaTxt("条")}`;
                                 else buildTableBtn.textContent = "❌ " + (d.error || "失败");
                                 buildTableBtn.disabled = false;
                             } else {
@@ -3952,7 +3952,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     try {
                         const r = await fetch('/danbooru_anima/refresh_index');
                         const d = await r.json();
-                        if (d.success) refreshBtn.textContent = `✅ ${d.entries} 词条 · ${d.tags} 标签`;
+                        if (d.success) refreshBtn.textContent = `✅ ${d.entries} ${animaTxt("词条")} · ${d.tags} ${animaTxt("标签")}`;
                         else refreshBtn.textContent = animaTxt("❌ 更新失败");
                     } catch { refreshBtn.textContent = animaTxt("❌ 更新失败"); }
                     setTimeout(() => { refreshBtn.textContent = animaTxt("🔄 更新中文索引"); refreshBtn.disabled = false; }, 3000);
@@ -4369,7 +4369,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                                 }
                             }
                         });
-                        row.innerHTML = `<span style="font-size:15px">${icon}</span><span style="color:#e0e0e0;font-size:13px">${label}</span><span style="margin-left:auto;color:${color};font-size:12px">${tags.length}个 ▾</span>`;
+                        row.innerHTML = `<span style="font-size:15px">${icon}</span><span style="color:#e0e0e0;font-size:13px">${label}</span><span style="margin-left:auto;color:${color};font-size:12px">${tags.length}${animaTxt("个")} ▾</span>`;
                         popup.appendChild(row);
                     }
                 }
@@ -4547,7 +4547,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         className: "db-act",
                         "data-role": "img-fav",
                         textContent: _imgIsFav ? "❤️" : "🤍",
-                        title: _imgIsFav ? "取消收藏图片" : "收藏图片",
+                        title: animaTxt(_imgIsFav ? "取消收藏图片" : "收藏图片"),
                         onclick: async (e) => {
                             e.stopPropagation();
                             const key = String(post.id);
@@ -4819,11 +4819,11 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     node.isChanged = true;
 
                     const cnt = _multiSelections.size;
-                    pageInfo.textContent = cnt ? (_queueEach ? `📦 已选 ${cnt} 张，逐张` : `📦 已选 ${cnt} 张`) : "就绪";
+                    pageInfo.textContent = cnt ? `📦 ${animaTxt("已选")} ${cnt} ${animaTxt("张")}${_queueEach ? " · " + animaTxt("逐张") : ""}` : animaTxt("就绪");
                     if (cnt) {
                         infoBar.style.display = "block";
                         var _eachNote = _queueEach ? "，点一次运行会按顺序各跑一次" : "，Run 后输出";
-                        infoBar.innerHTML = `已选 ${cnt} 张${_eachNote} <span class="db-clear-multi" style="color:#f87171;cursor:pointer;font-weight:bold;margin-left:10px;">✕ 清空</span>`;
+                        infoBar.innerHTML = `${animaTxt("已选")} ${cnt} ${animaTxt("张")}${_eachNote} <span class="db-clear-multi" style="color:#f87171;cursor:pointer;font-weight:bold;margin-left:10px;">✕ ${animaTxt("清空")}</span>`;
                         infoBar.querySelector(".db-clear-multi").onclick = () => {
                             _multiSelections.clear();
                             if (selWidget) selWidget.value = "{}";

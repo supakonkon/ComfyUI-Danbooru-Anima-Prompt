@@ -260,7 +260,7 @@ app.registerExtension({
                         if (!shown) {
                             var empty = document.createElement("div");
                             empty.className = "anima-model-empty";
-                            empty.textContent = total ? "没有含这些词的模型" : "请先获取模型";
+                            empty.textContent = animaTxt(total ? "没有含这些词的模型" : "请先获取模型");
                             frag.appendChild(empty);
                         }
                         list.appendChild(frag);
@@ -343,8 +343,8 @@ app.registerExtension({
                 }
                 async function _pullModels(baseUrl, selectEl, onPick) {
                     var key = (_akInp && _akInp.value || "").trim();
-                    if (!key) { alert("请先填写 API Key"); return; }
-                    if (!baseUrl) { alert("请先填写 Base URL"); return; }
+                    if (!key) { alert(animaTxt("请先填写 API Key")); return; }
+                    if (!baseUrl) { alert(animaTxt("请先填写 Base URL")); return; }
                     try {
                         var r = await fetch("/danbooru_anima/llm_models", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({base_url: baseUrl, api_key: key})});
                         var d = await r.json();
@@ -355,7 +355,7 @@ app.registerExtension({
                             if (!item || !item.id) continue;
                             items.push({ id: item.id, label: (item.name && item.name !== item.id) ? (item.name + " · " + item.id) : item.id });
                         }
-                        if (!items.length) { alert("没有获取到模型"); return; }
+                        if (!items.length) { alert(animaTxt("没有获取到模型")); return; }
                         var keep = selectEl._modelPicked || "";
                         var keepOk = false;
                         for (var ki = 0; ki < items.length; ki++) if (items[ki].id === keep) keepOk = true;
@@ -366,7 +366,7 @@ app.registerExtension({
                         if (onPick) onPick(chosen);
                         alert("已获取 " + items.length + " 个模型。点开下拉框，在弹出的列表里输入关键词筛选。");
                     } catch (e) {
-                        alert("获取模型失败: " + (e && e.message ? e.message : e));
+                        alert(animaTxt("获取模型失败: ") + (e && e.message ? e.message : e));
                     }
                 }
 
@@ -618,7 +618,7 @@ app.registerExtension({
                             URL.revokeObjectURL(url);
                             if (a.parentNode) a.parentNode.removeChild(a);
                         }, 60000);
-                    } catch(e) { alert("备份失败: "+e.message); }
+                    } catch(e) { alert(animaTxt("备份失败: ")+e.message); }
                     bkBtn.textContent = animaTxt("📦 一键备份所有数据"); bkBtn.disabled = false;
                 };
                 box.appendChild(bkBtn);
@@ -706,12 +706,12 @@ app.registerExtension({
                             reBtn.style.color = "#4caf50";
                             setTimeout(function(){ ov.remove(); }, 2000);
                         } else {
-                            alert("恢复失败: " + (rd.error || "未知错误"));
+                            alert(animaTxt("恢复失败: ") + (rd.error || "未知错误"));
                             reBtn.textContent = animaTxt("📥 一键导入所有数据");
                             reBtn.disabled = false;
                         }
                     } catch(e) {
-                        alert("恢复失败: " + e.message);
+                        alert(animaTxt("恢复失败: ") + e.message);
                         reBtn.textContent = animaTxt("📥 一键导入所有数据");
                         reBtn.disabled = false;
                     }
@@ -723,7 +723,7 @@ app.registerExtension({
                     var file = reFile.files[0];
                     var head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
                     if (file.size < 22 || head[0] !== 0x50 || head[1] !== 0x4b) {
-                        alert("这个文件不是备份压缩包。请选择一键备份下载的 anima_backup_日期.zip，不要选解压出来的 json 或图片。");
+                        alert(animaTxt("这个文件不是备份压缩包。请选择一键备份下载的 anima_backup_日期.zip，不要选解压出来的 json 或图片。"));
                         reFile.value = "";
                         return;
                     }
@@ -1009,7 +1009,7 @@ app.registerExtension({
                                             }
                                             if (_bgKey() === key) _applyBg("none");
                                             else _paintBgCards();
-                                        }).catch(function(){ alert("删除失败，请先重启 ComfyUI"); });
+                                        }).catch(function(){ alert(animaTxt("删除失败，请先重启 ComfyUI")); });
                                     };
                                     tile.appendChild(xbtn);
                                 });
@@ -1042,7 +1042,7 @@ app.registerExtension({
                             return;
                         }
                         _applyBg("custom:" + d.id);
-                    }).catch(function(){ alert("上传失败，请先重启 ComfyUI"); });
+                    }).catch(function(){ alert(animaTxt("上传失败，请先重启 ComfyUI")); });
                     bgFile.value = "";
                 };
                 appearWrap.appendChild(bgFile);
@@ -1208,16 +1208,16 @@ app.registerExtension({
                             if (td && td.success && txt) alert('测试成功:\n' + txt);
                             else alert('失败: ' + ((td && td.error) || '没有返回译文。请核对 Key、APP ID 或模型。'));
                         }
-                    }catch(e){alert('请求失败: '+e.message);}
+                    }catch(e){alert(animaTxt("请求失败: ")+e.message);}
                     testTrBtn.textContent = animaTxt("🧪 测试翻译"); testTrBtn.style.pointerEvents = '';
                 };
                 tcDiv.appendChild(testTrBtn);
                 var clrCacheBtn = document.createElement('span');
                 clrCacheBtn.textContent = animaTxt("🗑 清除缓存"); clrCacheBtn.style.cssText = 'padding:4px 10px;border-radius:4px;background:#3a1a1a;color:#f87171;cursor:pointer;font-size:12px;';
                 clrCacheBtn.onclick = async function(){
-                    if(!confirm('确定清除所有云端翻译缓存？'))return;
+                    if(!confirm(animaTxt("确定清除所有云端翻译缓存？")))return;
                     await fetch('/danbooru_anima/clear_translation_cache',{method:'POST'});
-                    alert('已清除');
+                    alert(animaTxt("已清除"));
                 };
                 tcDiv.appendChild(clrCacheBtn);
                 transBody.appendChild(tcDiv);

@@ -80,8 +80,8 @@
       "分类模式": {
         "name": "取得元",
         "options": {
-          "D站模式": "Danbooru",
-          "G站模式": "Gelbooru"
+          "Danbooru": "Danbooru",
+          "Gelbooru": "Gelbooru"
         }
       },
       "启用API查询": {
@@ -167,7 +167,7 @@
       "safety_tag": {
         "name": "レーティング",
         "options": {
-          "(无)": "（なし）"
+          "(none)": "（なし）"
         }
       },
       "meta_tags": {
@@ -194,8 +194,8 @@
       "underscore_mode": {
         "name": "アンダースコア",
         "options": {
-          "保留下划线": "アンダースコアを維持",
-          "转空格": "空白に変換"
+          "Keep underscores": "アンダースコアを維持",
+          "Convert to spaces": "空白に変換"
         }
       },
       "escape_parens": {
