@@ -428,10 +428,15 @@ def _fetch_bytes(url):
         if not candidate or candidate == last:
             continue
         last = candidate
+        from .security_policy import require_https
+        try:
+            require_https(candidate)
+        except ValueError:
+            continue
         raw = _cdn_file(candidate)
         if not raw:
             try:
-                resp = session.get(candidate, timeout=8, headers=_headers_for(candidate))
+                resp = session.get(candidate, timeout=8, headers=_headers_for(candidate), allow_redirects=False)
                 if resp.status_code == 200 and _is_image_bytes(resp.content, resp.headers.get("Content-Type")):
                     raw = resp.content
             except Exception:

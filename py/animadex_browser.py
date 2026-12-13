@@ -190,7 +190,9 @@ def _adex_headers(accept):
 def _call_get(url, params, timeout, headers, proxy):
     connect = 5 if proxy else 8
     to = float(timeout) if str(_HTTP_BACKEND).startswith("curl_cffi") else (connect, timeout)
-    kwargs = {"params": params, "timeout": to, "headers": headers}
+    from .security_policy import require_https, ADEX_DOMAINS
+    require_https(url, ADEX_DOMAINS)
+    kwargs = {"params": params, "timeout": to, "headers": headers, "allow_redirects": False}
     sess = _get_session()
     if str(_HTTP_BACKEND).startswith("curl_cffi"):
         try:
@@ -399,15 +401,12 @@ def register_routes():
                 "image/webp,image/apng,image/*,*/*;q=0.8",
             )
             if resp.status_code == 200:
-                ctype = resp.headers.get("Content-Type") or "image/webp"
-                if ";" in ctype:
-                    ctype = ctype.split(";", 1)[0].strip()
-                if not ctype.startswith("image/"):
-                    ctype = "image/webp"
+                from .security_policy import raster_type
+                ctype = raster_type(resp.content)
                 return web.Response(
                     body=resp.content,
                     content_type=ctype,
-                    headers={"Cache-Control": "public, max-age=86400"},
+                    headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"},
                 )
             print("[AnimaDex] 图片代理 HTTP %s host=%s" % (resp.status_code, host))
         except Exception as e:

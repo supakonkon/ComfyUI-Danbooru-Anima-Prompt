@@ -799,7 +799,6 @@ def register_routes():
             },
         )
 
-    @PromptServer.instance.routes.post("/danbooru_anima/restore")
     async def restore_data(request):
         """从 ZIP 恢复数据。新客户端直接 POST application/zip；旧客户端仍走 multipart。"""
         try:

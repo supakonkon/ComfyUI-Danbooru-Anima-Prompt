@@ -3,6 +3,7 @@
 """
 import json
 import os
+import tempfile
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETTINGS_FILE = os.path.join(PLUGIN_DIR, "settings.json")
@@ -56,8 +57,14 @@ def load_settings():
 def save_settings(settings):
     """保存所有设置到本地文件"""
     try:
-        with open(SETTINGS_FILE, 'w', encoding='utf-8') as f:
-            json.dump(settings, f, ensure_ascii=False, indent=2)
+        fd, tmp = tempfile.mkstemp(prefix=".settings-", dir=PLUGIN_DIR)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(settings, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, SETTINGS_FILE)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
         return True
     except Exception as e:
         print(f"[DanbooruAnima] 保存设置失败: {e}")

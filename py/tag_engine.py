@@ -341,7 +341,7 @@ class DanbooruTagger:
         self.model = SentenceTransformer(
             model_src,
             device=device,
-            trust_remote_code=True,
+            trust_remote_code=False,
         )
         update_progress('model', 30, '模型加载完成')
         print(f"[E5-Small] 模型加载完成，耗时 {time.time() - t0:.1f}s")

@@ -92,28 +92,8 @@ except Exception as e:
 from .py.data_backup import register_routes as register_backup_routes
 register_backup_routes()
 
-# 输出目录提示词查看器（失败不影响其它节点）
-try:
-    from .py.output_prompt_viewer import register_routes as register_opv_routes
-    register_opv_routes()
-except Exception as e:
-    print(f"[DanbooruAnima] 输出提示词查看器路由注册失败 (其他功能不受影响): {e}")
-    traceback.print_exc()
-
-# 画师 AI 缩略图（阿尼玛输出图，与 D站 fav_thumbs 分开）
-try:
-    from .py import live_thumbs  # noqa: F401
-except Exception as e:
-    print(f"[DanbooruAnima] AI缩略图路由注册失败 (其他功能不受影响): {e}")
-    traceback.print_exc()
-
-# 画师组合缩略图（复制成插件自己的文件，不引用输出原图）
-try:
-    from .py import combo_thumbs  # noqa: F401
-except Exception as e:
-    print(f"[DanbooruAnima] 画师组合缩略图路由注册失败 (其他功能不受影响): {e}")
-    traceback.print_exc()
-
+# Maintained fork: do not register output-management / file-serving APIs.
+# These features are not needed for prompt generation and exceed its trust boundary.
 print("[DanbooruAnima] API 路由已注册")
 
 # ── 合并节点映射 ───────────────────────────────────

@@ -813,7 +813,8 @@ class GelbooruBrowser:
             if not _u or not isinstance(_u, str) or not _u.strip():
                 continue
             try:
-                resp = requests.get(_u.strip(), headers={"User-Agent": "Gelbooru-Gallery/1.0", "Referer": "https://gelbooru.com/"}, timeout=timeout)
+                from .security_policy import require_https
+                resp = requests.get(require_https(_u.strip()), allow_redirects=False, headers={"User-Agent": "Gelbooru-Gallery/1.0", "Referer": "https://gelbooru.com/"}, timeout=timeout)
                 if resp.status_code == 200 and len(resp.content) > 1000:
                     _im = Image.open(BytesIO(resp.content)).convert("RGB")
                     _arr = np.array(_im).astype(np.float32) / 255.0
@@ -837,7 +838,8 @@ class GelbooruBrowser:
         """下载图片URL并返回tensor"""
         try:
             print(f"[Gelbooru] 下载图片: {url[:80]}...")
-            resp = requests.get(url, headers={
+            from .security_policy import require_https
+            resp = requests.get(require_https(url), allow_redirects=False, headers={
                 "User-Agent": "Gelbooru-Gallery/1.0",
                 "Referer": "https://gelbooru.com/",
             }, timeout=30)
@@ -1066,7 +1068,8 @@ class GelbooruBrowser:
                     _tw = _th = None
                     for _u in _urls:
                         try:
-                            resp = requests.get(_u, headers={"User-Agent": "Gelbooru-Gallery/1.0", "Referer": "https://gelbooru.com/"}, timeout=30)
+                            from .security_policy import require_https
+                            resp = requests.get(require_https(_u), allow_redirects=False, headers={"User-Agent": "Gelbooru-Gallery/1.0", "Referer": "https://gelbooru.com/"}, timeout=30)
                             if resp.status_code == 200:
                                 _im = Image.open(BytesIO(resp.content)).convert("RGB")
                                 if _tw is None:
@@ -1478,6 +1481,11 @@ def register_routes():
             raise web.HTTPBadRequest(text="缺少 url 参数")
         # SSRF 防护
         from urllib.parse import urlparse
+        from .security_policy import require_https, raster_type
+        try:
+            require_https(url)
+        except ValueError:
+            raise web.HTTPForbidden(text="invalid URL")
         parsed = urlparse(url)
         allowed_hosts = {"gelbooru.com", "us.rule34.xxx", "api.rule34.xxx", "simg4.gelbooru.com", "img3.gelbooru.com", "video-cdn3.gelbooru.com", "videos-cdn.gelbooru.com"}
         host = parsed.hostname or ""
@@ -1497,8 +1505,8 @@ def register_routes():
                 if cached_data:
                     return web.Response(
                         body=cached_data,
-                        content_type="image/jpeg" if cache_ext == ".jpg" else "image/png",
-                        headers={"Cache-Control": "public, max-age=2592000, immutable"},
+                        content_type=raster_type(cached_data),
+                        headers={"Cache-Control": "public, max-age=2592000, immutable", "X-Content-Type-Options": "nosniff"},
                     )
             except Exception:
                 pass
@@ -1510,17 +1518,18 @@ def register_routes():
                 session = _get_proxy_session()
                 resp = await loop.run_in_executor(
                     None,
-                    lambda: session.get(url, timeout=30)
+                    lambda: session.get(url, timeout=30, allow_redirects=False)
                 )
                 if resp.status_code == 200:
+                    ctype = raster_type(resp.content)
                     try:
                         await asyncio.to_thread(_gel_write_cache, cache_path, resp.content)
                     except Exception:
                         pass
                     return web.Response(
                         body=resp.content,
-                        content_type=resp.headers.get("Content-Type", "image/jpeg"),
-                        headers={"Cache-Control": "public, max-age=2592000, immutable"},
+                        content_type=ctype,
+                        headers={"Cache-Control": "public, max-age=2592000, immutable", "X-Content-Type-Options": "nosniff"},
                     )
             except Exception:
                 pass
@@ -1542,7 +1551,11 @@ def register_routes():
 
     @PromptServer.instance.routes.get("/gelbooru_anima/settings")
     async def gel_get_settings(request):
-        return web.json_response({"success": True, "settings": load_settings()})
+        settings = load_settings()
+        for key in settings:
+            if any(part in key.lower() for part in ("key", "token", "secret")):
+                settings[key] = "***" if settings[key] else ""
+        return web.json_response({"success": True, "settings": settings})
 
     @PromptServer.instance.routes.post("/gelbooru_anima/settings")
     async def gel_update_settings(request):
@@ -1556,7 +1569,7 @@ def register_routes():
                 "translation_model", "translation_base_url",
             )
             for key in allowed_keys:
-                if key in data:
+                if key in data and data[key] != "***":
                     settings[key] = data[key]
             save_settings(settings)
             # 同步凭证到 API 模块

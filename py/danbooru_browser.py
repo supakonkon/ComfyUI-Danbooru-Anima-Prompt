@@ -640,6 +640,9 @@ class _DonmaiAwareSession:
         return getattr(self._inner, name)
 
     def get(self, url, **kwargs):
+        from .security_policy import require_https
+        require_https(url)
+        kwargs["allow_redirects"] = False
         host = ""
         try:
             from urllib.parse import urlparse
@@ -692,7 +695,10 @@ os.makedirs(_CDN_CACHE_DIR, exist_ok=True)
 
 def _cdn_cache_path(url):
     """根据 URL 返回磁盘缓存路径"""
-    ext = os.path.splitext(url)[1] or ".jpg"
+    from urllib.parse import urlsplit
+    ext = os.path.splitext(urlsplit(url).path)[1].lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"):
+        ext = ".jpg"
     return os.path.join(_CDN_CACHE_DIR, hashlib.md5(url.encode()).hexdigest() + ext)
 
 def _guess_image_ctype(url, header=None):
@@ -833,7 +839,10 @@ def _cdn_tensor(url, timeout=20):
     if not url or not isinstance(url, str):
         return None
     url = url.strip()
-    if not url:
+    from .security_policy import require_https
+    try:
+        require_https(url)
+    except ValueError:
         return None
     cache_path = _cdn_cache_path(url)
 
@@ -1331,32 +1340,7 @@ def register_routes():
             "sample": list(_CN_INDEX.keys())[:5] if _CN_INDEX else [],
         })
 
-    @PromptServer.instance.routes.get("/danbooru_anima/diag_cdn")
-    async def diag_cdn(request):
-        """CDN 诊断：自动取一张真实 post 的图片来测试"""
-        from .tag_utils import search_posts as _sp
-        posts = _sp("order:rank", 1, 1, [])
-        if not posts:
-            return web.json_response({"error": "search failed"}, status=500)
-        p = posts[0]
-        url = p.get("preview_file_url") or p.get("large_file_url") or p.get("file_url") or ""
-        results = []
-        configs = [
-            {"label": "原始URL",           "url": url,                     "verify": True,  "ua": "Mozilla/5.0"},
-            {"label": "verify=False",      "url": url,                     "verify": False, "ua": "Mozilla/5.0"},
-            {"label": "画廊同款UA",         "url": url,                     "verify": False, "ua": "Danbooru-Gallery/1.0"},
-            {"label": "media域名",         "url": url.replace("cdn.donmai.us","media.donmai.us"), "verify": False, "ua": "Mozilla/5.0"},
-            {"label": "画廊同款UA+media",  "url": url.replace("cdn.donmai.us","media.donmai.us"), "verify": False, "ua": "Danbooru-Gallery/1.0"},
-        ]
-        for cfg in configs:
-            try:
-                t0 = time.time()
-                r = requests.get(cfg["url"], headers={"User-Agent": cfg["ua"]}, timeout=5, verify=cfg["verify"])
-                elapsed = round(time.time() - t0, 2)
-                results.append({"label": cfg["label"], "status": r.status_code, "len": len(r.content), "time": elapsed})
-            except Exception as e:
-                results.append({"label": cfg["label"], "error": str(e)[:80]})
-        return web.json_response({"url": url, "results": results})
+    # TLS-bypass diagnostic endpoint disabled.
 
     @PromptServer.instance.routes.get("/danbooru_anima/image_proxy")
     async def image_proxy(request):
@@ -1366,6 +1350,11 @@ def register_routes():
             return web.json_response({"error": "missing url"}, status=400)
         # SSRF 防护：仅允许已知图片域名
         from urllib.parse import urlparse
+        from .security_policy import require_https, raster_type
+        try:
+            require_https(file_url)
+        except ValueError:
+            return web.json_response({"error": "invalid URL"}, status=403)
         parsed = urlparse(file_url)
         allowed_hosts = {"gelbooru.com", "us.rule34.xxx", "api.rule34.xxx", "danbooru.donmai.us", "cdn.donmai.us", "donmai.us", "simg4.gelbooru.com", "img3.gelbooru.com", "video-cdn3.gelbooru.com", "videos-cdn.gelbooru.com"}
         host = parsed.hostname or ""
@@ -1379,8 +1368,8 @@ def register_routes():
                 if cached:
                     return web.Response(
                         body=cached,
-                        content_type=_guess_image_ctype(file_url),
-                        headers={"Cache-Control": "public, max-age=2592000, immutable"},
+                        content_type=raster_type(cached),
+                        headers={"Cache-Control": "public, max-age=2592000, immutable", "X-Content-Type-Options": "nosniff"},
                     )
             except Exception:
                 pass
@@ -1391,8 +1380,8 @@ def register_routes():
             try:
                 resp = await asyncio.to_thread(_CDN_SESSION.get, file_url, timeout=15)
                 if resp.status_code == 200 and resp.content:
+                    ctype = raster_type(resp.content)
                     body = resp.content
-                    ctype = _guess_image_ctype(file_url, resp.headers.get("Content-Type"))
             except Exception:
                 pass
         if not body:
@@ -1406,7 +1395,7 @@ def register_routes():
         return web.Response(
             body=body,
             content_type=ctype,
-            headers={"Cache-Control": _cc},
+            headers={"Cache-Control": _cc, "X-Content-Type-Options": "nosniff"},
         )
 
     @PromptServer.instance.routes.post("/danbooru_anima/batch_images")
@@ -1570,7 +1559,7 @@ def register_routes():
         try:
             data = await request.json()
             query = data.get("query", "").strip()
-            cloud = data.get("cloud", False)
+            cloud = False  # Local lookup only in this fork.
             if not query or len(query) < 1:
                 return web.json_response({"success": True, "tags": []})
 
@@ -1708,7 +1697,7 @@ def register_routes():
         return web.json_response({
             "success": True,
             "username": s.get("danbooru_username") or "",
-            "api_key": s.get("danbooru_api_key") or "",
+            "api_key": "***" if s.get("danbooru_api_key") else "",
         })
 
     @PromptServer.instance.routes.post("/danbooru_anima/danbooru_auth_test")

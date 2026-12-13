@@ -223,7 +223,7 @@ def _raw(method, url, params, timeout, data=None, auth=None):
     )
     if data is not None:
         kw["data"] = data
-    return cr.request(method or "GET", url, **kw)
+    return cr.request(method or "GET", url, allow_redirects=False, **kw)
 
 
 async def _cdp(ws, msg_id, method, params=None):
@@ -932,7 +932,7 @@ async def _bridge_call(port, method, url, headers, body, timeout):
             fetch_expr = (
                 "(async () => {"
                 "const job = @@JOB@@;"
-                "const opt = {method: job.method, credentials: 'include', headers: job.headers};"
+                "const opt = {method: job.method, credentials: 'include', redirect: 'error', headers: job.headers};"
                 "if (job.body) opt.body = job.body;"
                 "const r = await fetch(job.url, opt);"
                 "const t = await r.text();"
@@ -1032,8 +1032,8 @@ def get(url, params=None, timeout=30, method="GET", data=None, auth=None, auth_f
     凭据被 D 站拒绝（401）时，搜索仍退回匿名，避免填错把画廊打空。
     """
     host = (urlparse(url).hostname or "").lower()
-    if not (host == "donmai.us" or host.endswith(".donmai.us")):
-        raise ValueError("donmai_client only fetches donmai.us")
+    from .security_policy import require_https
+    require_https(url, ("donmai.us",))
 
     def _fetch(auth_value):
         global _DIRECT_BLOCKED_UNTIL
