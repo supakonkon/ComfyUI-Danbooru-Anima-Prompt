@@ -1418,6 +1418,8 @@ def register_routes():
                     async with _get_image_proxy_semaphore():
                         resp = await asyncio.to_thread(_CDN_SESSION.get, url, timeout=15)
                         if resp.status_code == 200:
+                            from .security_policy import raster_type
+                            raster_type(resp.content)
                             return {"url": url, "base64": base64.b64encode(resp.content).decode()}
                 except Exception:
                     pass
@@ -2563,7 +2565,6 @@ async def export_userdata(request):
         return web.json_response({"success": False, "error": str(e)})
 
 
-@PromptServer.instance.routes.post("/danbooru_anima/import_userdata")
 async def import_userdata(request):
     """导入用户数据 ZIP，返回 manifest"""
     import zipfile, io, json, os, re
@@ -2625,10 +2626,8 @@ async def serve_thumb(request):
         if ".." in fname or "/" in fname or "\\" in fname:
             raise ValueError("非法文件名")
         plugin_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        fpath = os.path.join(plugin_dir, "web", "thumbs", fname)
-        if not os.path.isfile(fpath):
-            return web.Response(status=404)
-        return web.FileResponse(fpath)
+        from .security_policy import raster_response
+        return raster_response(os.path.join(plugin_dir, "web", "thumbs"), fname)
     except Exception:
         return web.Response(status=404)
 
@@ -2692,8 +2691,10 @@ async def save_thumb(request):
         os.makedirs(thumbs_dir, exist_ok=True)
         safe_name = re.sub(r'[^a-z0-9_]', '_', tag.lower().replace(" ", "_"))
         fname = f"{safe_name}.jpg"
-        fpath = os.path.join(thumbs_dir, fname)
-        with open(fpath, "wb") as f:
+        from .security_policy import image_path, raster_type
+        raster_type(img_bytes)
+        fpath = image_path(thumbs_dir, fname)
+        with fpath.open("wb") as f:
             f.write(img_bytes)
         local_url = f"/danbooru_anima/thumb/{fname}"
         return web.json_response({"success": True, "url": local_url})

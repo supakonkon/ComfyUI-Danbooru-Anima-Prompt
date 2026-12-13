@@ -128,6 +128,8 @@ def register_char_card_routes():
                     try:
                         header, b64 = thumb_data.split(",", 1)
                         img_bytes = base64.b64decode(b64)
+                        from .security_policy import raster_type
+                        raster_type(img_bytes)
                         ext = ".png"
                         if "jpeg" in header or "jpg" in header:
                             ext = ".jpg"
@@ -137,7 +139,7 @@ def register_char_card_routes():
                             f.write(img_bytes)
                         thumb_path = f"/danbooru_anima/prompt_thumb/{fname}"
                     except Exception:
-                        thumb_path = thumb_data  # keep as-is if decode fails
+                        thumb_path = ""
                 elif thumb_data.startswith("http"):
                     thumb_path = thumb_data
                 else:

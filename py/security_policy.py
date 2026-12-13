@@ -34,3 +34,32 @@ def raster_type(data):
     if len(data) >= 16 and data[4:8] == b"ftyp" and data[8:12] in (b"avif", b"avis"):
         return "image/avif"
     raise ValueError("Non-raster response blocked")
+
+
+def image_path(root, name):
+    """Resolve a single raster-image filename within a fixed directory."""
+    from pathlib import Path
+    if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise ValueError("Invalid image filename")
+    base = Path(root).resolve()
+    path = base / name
+    if path.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"):
+        raise ValueError("Invalid image extension")
+    if path.is_symlink() or path.resolve().parent != base:
+        raise ValueError("Image path outside its directory")
+    return path
+
+
+def raster_response(root, name):
+    """Serve bounded raster data; do not serve arbitrary files or active HTML."""
+    from aiohttp import web
+    try:
+        path = image_path(root, name)
+        with path.open("rb") as stream:
+            data = stream.read(16 * 1024 * 1024 + 1)
+        if len(data) > 16 * 1024 * 1024:
+            raise ValueError("Image too large")
+        return web.Response(body=data, content_type=raster_type(data),
+                            headers={"X-Content-Type-Options": "nosniff"})
+    except (OSError, ValueError):
+        return web.Response(status=404)

@@ -655,7 +655,5 @@ async def serve_fav_thumb(request):
     fname = request.match_info.get("fname", "")
     if ".." in fname or "/" in fname or "\\" in fname:
         return web.Response(status=400)
-    fpath = os.path.join(FAV_THUMB_DIR, fname)
-    if not os.path.isfile(fpath):
-        return web.Response(status=404)
-    return web.FileResponse(fpath, headers={"Cache-Control": "public, max-age=2592000, immutable"})
+    from .security_policy import raster_response
+    return raster_response(FAV_THUMB_DIR, fname)

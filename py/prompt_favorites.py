@@ -1,7 +1,8 @@
 """
 提示词收藏夹 - 存储/管理收藏的整段提示词
 """
-import json, os, time, shutil, uuid
+import json, os, time, shutil, uuid, re
+from .security_policy import image_path, raster_type, raster_response
 from aiohttp import web
 from folder_paths import get_user_directory
 
@@ -55,6 +56,8 @@ def register_routes():
             data = _load_data()
             prompts = data.setdefault("prompts", [])
             pid = body.get("id", "")
+            if pid and (not isinstance(pid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", pid)):
+                return web.json_response({"success": False, "error": "invalid prompt ID"}, status=400)
             entry = {
                 "id": pid or str(uuid.uuid4()),
                 "text": body.get("text", ""),
@@ -72,10 +75,10 @@ def register_routes():
             # 缩略图文件名重命名（temp_* → 真实ID）
             old_name = entry["thumb"].rsplit("/", 1)[-1] if entry["thumb"] else ""
             if old_name.startswith("temp_"):
-                old_path = os.path.join(THUMB_DIR, old_name)
+                old_path = image_path(THUMB_DIR, old_name)
                 ext = os.path.splitext(old_name)[1] or ".png"
                 new_name = entry["id"] + ext
-                new_path = os.path.join(THUMB_DIR, new_name)
+                new_path = image_path(THUMB_DIR, new_name)
                 if os.path.isfile(old_path):
                     try:
                         os.rename(old_path, new_path)
@@ -121,19 +124,28 @@ def register_routes():
             field = await reader.next()
             if not field:
                 return web.json_response({"success": False, "error": "no file"}, status=400)
-            filename = field.filename or ""
-            # 从文件名提取 prompt id（格式: {id}_originalname.ext）
+            filename = os.path.basename(field.filename or "")
             pid = filename.split("_")[0] if "_" in filename else ""
-            ext = os.path.splitext(filename)[1] if filename else ".png"
-            # 临时文件（无有效ID）用 temp_ 前缀，方便后续重命名检测
-            thumb_name = f"temp_{pid}_{int(time.time())}{ext}" if (not pid or pid == "temp") else f"{pid}{ext}"
-            thumb_path = os.path.join(THUMB_DIR, thumb_name)
-            with open(thumb_path, "wb") as f:
-                while True:
-                    chunk = await field.read_chunk()
-                    if not chunk:
-                        break
-                    f.write(chunk)
+            if pid and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", pid):
+                return web.json_response({"success": False, "error": "invalid prompt ID"}, status=400)
+            chunks = bytearray()
+            while True:
+                chunk = await field.read_chunk()
+                if not chunk:
+                    break
+                chunks.extend(chunk)
+                if len(chunks) > 8 * 1024 * 1024:
+                    return web.json_response({"success": False, "error": "image too large"}, status=400)
+            try:
+                mime = raster_type(bytes(chunks))
+            except ValueError:
+                return web.json_response({"success": False, "error": "invalid image"}, status=400)
+            ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+                   "image/gif": ".gif", "image/avif": ".avif"}[mime]
+            thumb_name = f"temp_{pid}_{uuid.uuid4().hex}{ext}" if (not pid or pid == "temp") else f"{pid}{ext}"
+            thumb_path = image_path(THUMB_DIR, thumb_name)
+            with thumb_path.open("wb") as stream:
+                stream.write(chunks)
             return web.json_response({"success": True, "thumb": f"/danbooru_anima/prompt_thumb/{thumb_name}"})
         except Exception as e:
             return web.json_response({"success": False, "error": str(e)}, status=500)
@@ -141,10 +153,7 @@ def register_routes():
     @PromptServer.instance.routes.get("/danbooru_anima/prompt_thumb/{name}")
     async def get_thumb(request):
         name = request.match_info["name"]
-        fp = os.path.join(THUMB_DIR, name)
-        if os.path.isfile(fp):
-            return web.FileResponse(fp)
-        return web.Response(status=404)
+        return raster_response(THUMB_DIR, name)
 
     @PromptServer.instance.routes.get("/danbooru_anima/prompt_model_tags")
     async def get_model_tags(request):
@@ -222,7 +231,6 @@ def register_routes():
         except Exception as e:
             return web.json_response({"success": False, "error": str(e)}, status=500)
 
-    @PromptServer.instance.routes.post("/danbooru_anima/prompt_favorites/thumb_from_output")
     async def thumb_from_output(request):
         try:
             body = await request.json()

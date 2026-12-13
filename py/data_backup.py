@@ -941,10 +941,8 @@ def register_routes():
 
     @PromptServer.instance.routes.get("/danbooru_anima/popup_bg/{name}")
     async def get_popup_bg(request):
-        fp = _popup_bg_path(request.match_info.get("name", ""))
-        if fp and os.path.isfile(fp):
-            return web.FileResponse(fp)
-        return web.Response(status=404)
+        from .security_policy import raster_response
+        return raster_response(BG_DIR, request.match_info.get("name", ""))
 
     @PromptServer.instance.routes.post("/danbooru_anima/popup_bgs/upload")
     async def upload_popup_bg(request):
@@ -981,6 +979,13 @@ def register_routes():
                             pass
                         return web.json_response({"success": False, "error": "图片不能超过 8MB"}, status=400)
                     f.write(chunk)
+            from .security_policy import raster_type
+            try:
+                with open(dest, "rb") as stream:
+                    raster_type(stream.read(32))
+            except ValueError:
+                os.remove(dest)
+                return web.json_response({"success": False, "error": "invalid image"}, status=400)
             return web.json_response({
                 "success": True,
                 "id": fname,
