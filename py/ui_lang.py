@@ -1,8 +1,4 @@
-"""ComfyUI UI language for this plugin: zh-CN or en-US only.
-
-Chinese only when Comfy.Locale starts with zh. Every other locale
-(including empty / unknown) is English.
-"""
+"""ComfyUI UI language: zh-CN, ja-JP or en-US (fallback)."""
 import json
 import os
 
@@ -11,6 +7,8 @@ def normalize_ui_lang(lang):
     s = (lang or "").strip().replace("_", "-")
     if s.lower().startswith("zh"):
         return "zh-CN"
+    if s.lower().startswith("ja"):
+        return "ja-JP"
     return "en-US"
 
 

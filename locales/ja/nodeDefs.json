@@ -1,317 +1,429 @@
 {
   "DanbooruBrowser": {
-    "display_name": "Danbooru Browser",
+    "display_name": "Danbooruブラウザー",
     "outputs": {
       "0": {
-        "name": "image"
+        "name": "画像"
       },
       "1": {
-        "name": "All Tags"
+        "name": "全タグ"
       },
       "2": {
-        "name": "Quality/Meta Tags"
+        "name": "品質・メタタグ"
       },
       "3": {
-        "name": "Count Tags"
+        "name": "人数タグ"
       },
       "4": {
-        "name": "Character Tags"
+        "name": "キャラクタータグ"
       },
       "5": {
-        "name": "Series Tags"
+        "name": "作品タグ"
       },
       "6": {
-        "name": "Artist Tags"
+        "name": "画師タグ"
       },
       "7": {
-        "name": "General Tags"
+        "name": "一般タグ"
       },
       "8": {
-        "name": "Unclassified Tags"
+        "name": "未分類タグ"
       }
     }
   },
   "GelbooruBrowser": {
-    "display_name": "Gelbooru Browser",
+    "display_name": "Gelbooruブラウザー",
     "inputs": {
       "来自AnimaDex": {
-        "name": "From AnimaDex"
+        "name": "AnimaDexから"
       }
     },
     "outputs": {
       "0": {
-        "name": "image"
+        "name": "画像"
       },
       "1": {
-        "name": "All Tags"
+        "name": "全タグ"
       },
       "2": {
-        "name": "Quality/Meta Tags"
+        "name": "品質・メタタグ"
       },
       "3": {
-        "name": "Count Tags"
+        "name": "人数タグ"
       },
       "4": {
-        "name": "Character Tags"
+        "name": "キャラクタータグ"
       },
       "5": {
-        "name": "Series Tags"
+        "name": "作品タグ"
       },
       "6": {
-        "name": "Artist Tags"
+        "name": "画師タグ"
       },
       "7": {
-        "name": "General Tags"
+        "name": "一般タグ"
       },
       "8": {
-        "name": "Unclassified Tags"
+        "name": "未分類タグ"
       }
     }
   },
   "AnimaDexBrowser": {
-    "display_name": "AnimaDex Browser"
+    "display_name": "AnimaDexブラウザー"
   },
   "DanbooruTagClassifier": {
-    "display_name": "Tag Classifier",
+    "display_name": "タグ分類",
     "inputs": {
       "原始标签": {
-        "name": "Raw tags"
+        "name": "元のタグ"
       },
       "分类模式": {
-        "name": "Source",
+        "name": "取得元",
         "options": {
           "D站模式": "Danbooru",
           "G站模式": "Gelbooru"
         }
       },
       "启用API查询": {
-        "name": "Use API lookup"
+        "name": "API検索を使用"
       },
       "使用本地数据库": {
-        "name": "Use local DB"
+        "name": "ローカルDBを使用"
       }
     },
     "outputs": {
       "0": {
-        "name": "All Tags"
+        "name": "全タグ"
       },
       "1": {
-        "name": "Quality/Meta Tags"
+        "name": "品質・メタタグ"
       },
       "2": {
-        "name": "Count Tags"
+        "name": "人数タグ"
       },
       "3": {
-        "name": "Character Tags"
+        "name": "キャラクタータグ"
       },
       "4": {
-        "name": "Series Tags"
+        "name": "作品タグ"
       },
       "5": {
-        "name": "Artist Tags"
+        "name": "画師タグ"
       },
       "6": {
-        "name": "Body Tags"
+        "name": "身体的特徴タグ"
       },
       "7": {
-        "name": "Clothing Tags"
+        "name": "衣装タグ"
       },
       "8": {
-        "name": "Pose Tags"
+        "name": "ポーズタグ"
       },
       "9": {
-        "name": "Expression Tags"
+        "name": "表情タグ"
       },
       "10": {
-        "name": "Background Tags"
+        "name": "背景タグ"
       },
       "11": {
-        "name": "Accessory Tags"
+        "name": "アクセサリータグ"
       },
       "12": {
-        "name": "Other Tags"
+        "name": "その他のタグ"
       },
       "13": {
-        "name": "Unclassified Tags"
+        "name": "未分類タグ"
       }
     }
   },
   "TagMapper": {
-    "display_name": "Tag Mapper",
+    "display_name": "タグマッピング",
     "inputs": {
       "标签列表": {
-        "name": "Tag list"
+        "name": "タグ一覧"
       }
     },
     "outputs": {
       "0": {
-        "name": "Status"
+        "name": "状態"
       },
       "1": {
-        "name": "All mappings"
+        "name": "全マッピング"
       },
       "2": {
-        "name": "Still unclassified"
+        "name": "未分類の残り"
       }
     }
   },
   "AnimaPromptConverter": {
-    "display_name": "Prompt Combiner",
+    "display_name": "プロンプト結合",
     "inputs": {
       "quality_meta_tags": {
-        "name": "Quality / meta"
+        "name": "品質・メタ"
       },
       "time_tag": {
-        "name": "Time"
+        "name": "時期"
       },
       "safety_tag": {
-        "name": "Safety",
+        "name": "レーティング",
         "options": {
-          "(无)": "(none)"
+          "(无)": "（なし）"
         }
       },
       "meta_tags": {
-        "name": "Meta tags"
+        "name": "メタタグ"
       },
       "count_tags": {
-        "name": "Count"
+        "name": "人数"
       },
       "character_tags": {
-        "name": "Character"
+        "name": "キャラクター"
       },
       "series_tags": {
-        "name": "Series"
+        "name": "作品"
       },
       "artist_tags": {
-        "name": "Artist"
+        "name": "画師"
       },
       "general_tags": {
-        "name": "General"
+        "name": "一般"
       },
       "model_type": {
-        "name": "Model"
+        "name": "モデル"
       },
       "underscore_mode": {
-        "name": "Underscores",
+        "name": "アンダースコア",
         "options": {
-          "保留下划线": "Keep underscores",
-          "转空格": "Convert to spaces"
+          "保留下划线": "アンダースコアを維持",
+          "转空格": "空白に変換"
         }
       },
       "escape_parens": {
-        "name": "Escape ()"
+        "name": "丸括弧をエスケープ"
       },
       "artist_at_prefix": {
-        "name": "Force @ on artists"
+        "name": "画師タグに@を付ける"
       },
       "separator": {
-        "name": "Separator"
+        "name": "区切り文字"
       }
     },
     "outputs": {
       "0": {
-        "name": "prompt"
+        "name": "プロンプト"
       }
     }
   },
   "AnimaPromptCreator": {
-    "display_name": "Prompt Composer",
+    "display_name": "プロンプト作成",
     "outputs": {
       "0": {
-        "name": "prompt"
+        "name": "プロンプト"
+      }
+    },
+    "inputs": {
+      "quality_tags": {
+        "name": "品質タグ"
+      },
+      "time_tag": {
+        "name": "時期"
+      },
+      "safety_tag": {
+        "name": "レーティング"
+      },
+      "meta_tags": {
+        "name": "メタタグ"
+      },
+      "count_tags": {
+        "name": "人数タグ"
+      },
+      "character_tags": {
+        "name": "キャラクタータグ"
+      },
+      "series_tags": {
+        "name": "作品タグ"
+      },
+      "artist_tags": {
+        "name": "画師タグ"
+      },
+      "general_tags": {
+        "name": "一般タグ"
+      },
+      "model_mode": {
+        "name": "モデル種別"
+      },
+      "natural_language": {
+        "name": "自然言語"
       }
     }
   },
   "NewbiePromptCreator": {
-    "display_name": "NewBie Prompt Composer",
+    "display_name": "NewBieプロンプト作成",
     "outputs": {
       "0": {
-        "name": "prompt"
+        "name": "プロンプト"
       }
     }
   },
   "AnimaRandomPrompt": {
-    "display_name": "Random Prompt",
+    "display_name": "ランダムプロンプト",
     "outputs": {
       "0": {
-        "name": "prompt"
+        "name": "プロンプト"
+      }
+    },
+    "inputs": {
+      "characters_json": {
+        "name": "キャラクター情報"
+      },
+      "lock_mode": {
+        "name": "結果を固定"
+      },
+      "nsfw_mode": {
+        "name": "レーティング"
+      },
+      "context_random": {
+        "name": "構図コンテキスト"
+      },
+      "roll_attire": {
+        "name": "衣装"
+      },
+      "roll_posture": {
+        "name": "ポーズ"
+      },
+      "roll_expression": {
+        "name": "表情"
+      },
+      "roll_background": {
+        "name": "背景"
+      },
+      "roll_accessories": {
+        "name": "アクセサリー"
+      },
+      "roll_lighting": {
+        "name": "ライティング"
+      },
+      "roll_visual": {
+        "name": "カメラ・構図"
+      },
+      "attire_n": {
+        "name": "衣装の抽選数"
+      },
+      "posture_n": {
+        "name": "ポーズの抽選数"
+      },
+      "expression_n": {
+        "name": "表情の抽選数"
+      },
+      "background_n": {
+        "name": "背景の抽選数"
+      },
+      "accessories_n": {
+        "name": "アクセサリーの抽選数"
+      },
+      "lighting_n": {
+        "name": "照明の抽選数"
+      },
+      "visual_n": {
+        "name": "構図の抽選数"
+      },
+      "count_tags": {
+        "name": "人数タグ"
+      },
+      "artist_tags": {
+        "name": "画師タグ"
+      },
+      "custom_tags": {
+        "name": "カスタムタグ"
+      },
+      "model_mode": {
+        "name": "モデル種別"
+      },
+      "outfit_mode": {
+        "name": "衣装モード"
+      },
+      "identity_lock": {
+        "name": "キャラクターの特徴を固定"
+      },
+      "last_roll_json": {
+        "name": "直近の抽選結果"
       }
     }
   },
   "DanbooruText": {
-    "display_name": "Text",
+    "display_name": "テキスト",
     "outputs": {
       "0": {
-        "name": "text"
+        "name": "テキスト"
       }
     }
   },
   "DanbooruTextConcat": {
-    "display_name": "Text Concat",
+    "display_name": "テキスト連結",
     "inputs": {
       "separator": {
-        "name": "Separator",
+        "name": "区切り文字",
         "options": {
-          "逗号+空格": "comma + space",
-          "中文逗号+空格": "Chinese comma + space",
-          "仅逗号": "comma only",
-          "空格": "space",
-          "换行": "newline",
-          "逗号+换行": "comma + newline",
-          "分号+空格": "semicolon + space",
-          "竖线+空格": "pipe + space",
-          "无分隔符": "none"
+          "逗号+空格": "カンマ＋空白",
+          "中文逗号+空格": "中国語カンマ＋空白",
+          "仅逗号": "カンマのみ",
+          "空格": "空白",
+          "换行": "改行",
+          "逗号+换行": "カンマ＋改行",
+          "分号+空格": "セミコロン＋空白",
+          "竖线+空格": "縦線＋空白",
+          "无分隔符": "なし"
         }
       }
     },
     "outputs": {
       "0": {
-        "name": "text"
+        "name": "テキスト"
       }
     }
   },
   "DanbooruTextAdvanced": {
-    "display_name": "Text (fuzzy search)",
+    "display_name": "テキスト（あいまい検索）",
     "outputs": {
       "0": {
-        "name": "text"
+        "name": "テキスト"
       }
     }
   },
   "DanbooruTextPassthrough": {
-    "display_name": "Text (passthrough)",
+    "display_name": "テキスト（中継）",
     "inputs": {
       "prompt_text": {
-        "name": "Prompt text"
+        "name": "プロンプト本文"
       },
       "use_input_text": {
-        "name": "Use input"
+        "name": "入力を使用"
       }
     },
     "outputs": {
       "0": {
-        "name": "text"
+        "name": "テキスト"
       }
     }
   },
   "DanbooruTagDedup": {
-    "display_name": "Tag dedupe",
+    "display_name": "タグの重複除去",
     "outputs": {
       "0": {
-        "name": "tags"
+        "name": "タグ"
       }
     }
   },
   "DanbooruTagPreview": {
-    "display_name": "Tag preview",
+    "display_name": "タグプレビュー",
     "outputs": {
       "0": {
-        "name": "tags"
+        "name": "タグ"
       }
     }
   },
   "AnimaImageScaleByAspectRatio": {
-    "display_name": "Anima: Scale by Aspect Ratio",
+    "display_name": "Anima：アスペクト比を維持して拡縮",
     "inputs": {
       "缩放至": {
         "name": "合わせる辺",
@@ -332,51 +444,69 @@
     },
     "outputs": {
       "0": {
-        "name": "Image"
+        "name": "画像"
       },
       "1": {
-        "name": "Mask"
+        "name": "マスク"
       },
       "2": {
-        "name": "Original size"
+        "name": "元のサイズ"
       },
       "3": {
-        "name": "Width"
+        "name": "幅"
       },
       "4": {
-        "name": "Height"
+        "name": "高さ"
       }
     }
   },
   "AnimaResolutionSelector": {
-    "display_name": "Anima Resolution Selector",
+    "display_name": "Anima：解像度選択",
     "inputs": {
       "使用自定义分辨率": {
-        "name": "Use custom resolution"
+        "name": "カスタム解像度を使用"
       },
       "分辨率": {
-        "name": "Resolution"
+        "name": "解像度"
       },
       "自定义宽度": {
-        "name": "Custom width"
+        "name": "カスタム幅"
       },
       "自定义高度": {
-        "name": "Custom height"
+        "name": "カスタム高さ"
       }
     },
     "outputs": {
       "0": {
-        "name": "Width"
+        "name": "幅"
       },
       "1": {
-        "name": "Height"
+        "name": "高さ"
       }
     }
   },
   "AnimaGroupIgnoreManager": {
-    "display_name": "Group Ignore Manager"
+    "display_name": "グループ除外管理"
   },
   "AnimaGroupMuteManager": {
-    "display_name": "Group Mute Manager"
+    "display_name": "グループミュート管理"
+  },
+  "ArtistPicker": {
+    "display_name": "画師選択",
+    "description": "お気に入りの画師や保存済みの組み合わせを選び、画師タグの文字列を出力します。",
+    "inputs": {
+      "artist_tags": {
+        "name": "画師タグ"
+      },
+      "picker_state": {
+        "name": "選択状態"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "画師タグ",
+        "tooltip": "画師タグ"
+      }
+    }
   }
 }

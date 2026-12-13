@@ -27,3 +27,7 @@ These changes reduce specific attack surfaces, not a guarantee of complete secur
 ## License
 
 GPL-3.0. Original author and third-party data attribution: [original documentation](README.zh.md). See [LICENSE](LICENSE).
+
+## UI language
+
+Japanese localization follows ComfyUI's locale, covering node definitions and the main search, random prompt and settings interfaces. Untranslated secondary strings fall back to English or original text. Model prompts and stored widget values are unchanged.

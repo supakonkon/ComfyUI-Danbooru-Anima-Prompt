@@ -46,3 +46,7 @@ ComfyUIのcustom_nodes内でこのforkを取得し、**ComfyUIが使用するPyt
 ## ライセンス・出典
 
 GNU GPL v3.0。原著者: [Zove-try](https://github.com/Zove-try/ComfyUI-Danbooru-Anima-Prompt)。元の文書・第三者データの出典およびライセンス上の留保は [README.zh.md](README.zh.md) を参照してください。
+
+## 表示言語
+
+ComfyUIの言語設定が日本語の場合、ノード名・入出力名および主要な検索・抽選・設定UIを日本語で表示します。未翻訳の補助画面は英語または原文のままです。モデル用タグ・プロンプト、既存ワークフローの内部キーや選択値は変更しません。タグ辞書の日本語検索は対象外です。
