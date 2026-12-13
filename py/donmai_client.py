@@ -1037,6 +1037,29 @@ def get(url, params=None, timeout=30, method="GET", data=None, auth=None, auth_f
 
     def _fetch(auth_value):
         global _DIRECT_BLOCKED_UNTIL
+        # Official authenticated JSON API, without browser impersonation or
+        # challenge automation. Credentials are sent only to the exact API host.
+        if host == "danbooru.donmai.us" and urlparse(url).path.endswith(".json"):
+            from .config import load_settings
+            settings = load_settings()
+            user_id = str(settings.get("danbooru_user_id", "")).strip()
+            header = _auth_for(url, auth_value)
+            if header:
+                if not user_id.isascii() or not user_id.isdigit() or int(user_id) <= 0:
+                    raise DonmaiBlocked("Danbooru User ID is required for authenticated API access.")
+                import requests
+                seconds = timeout[-1] if isinstance(timeout, (tuple, list)) else timeout
+                response = requests.request(
+                    method or "GET", url, params=params, data=data,
+                    headers={"Authorization": header, "User-Agent":
+                             "ComfyUI-Anima-Prompt/1.0 (user #" + user_id + ")",
+                             "Accept": "application/json"},
+                    proxies=_proxies() or None, timeout=seconds or 30,
+                    allow_redirects=False,
+                )
+                if _is_challenge(response):
+                    raise DonmaiBlocked("Danbooru rejected the authenticated API request (Cloudflare challenge).")
+                return response
         if not _page_can_fetch(url):
             try:
                 return _raw(method, url, params, timeout, data, auth_value)
@@ -1056,6 +1079,6 @@ def get(url, params=None, timeout=30, method="GET", data=None, auth=None, auth_f
             return _browser_request(method, url, params, timeout, data, auth_value)
 
     resp = _fetch(auth)
-    if auth_fallback and getattr(resp, "status_code", 0) == 401 and _auth_for(url, auth):
+    if auth_fallback and getattr(resp, "status_code", 0) == 401 and _auth_for(url, auth) and not (host == "danbooru.donmai.us" and urlparse(url).path.endswith(".json")):
         resp = _fetch(("", ""))
     return resp

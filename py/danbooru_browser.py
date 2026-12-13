@@ -1675,7 +1675,7 @@ def register_routes():
         try:
             data = await request.json()
             settings = load_settings()
-            allowed_keys = ("danbooru_username", "danbooru_api_key", "blacklist_tags", "translation_provider", "translation_api_key", "translation_model", "translation_base_url", "translation_baidu_appid",)
+            allowed_keys = ("danbooru_username", "danbooru_user_id", "danbooru_api_key", "blacklist_tags", "translation_provider", "translation_api_key", "translation_model", "translation_base_url", "translation_baidu_appid",)
             for key in allowed_keys:
                 if key in data:
                     old_val = settings.get(key)
@@ -1699,6 +1699,7 @@ def register_routes():
         return web.json_response({
             "success": True,
             "username": s.get("danbooru_username") or "",
+            "user_id": s.get("danbooru_user_id") or "",
             "api_key": "***" if s.get("danbooru_api_key") else "",
         })
 
@@ -1711,15 +1712,17 @@ def register_routes():
             data = {}
         user = str((data or {}).get("username") or "").strip()
         key = str((data or {}).get("api_key") or "").strip()
-        if not user or not key or key == "***":
-            return web.json_response({
-                "success": False,
-                "error": "用户名和 API Key 都要填。D 站用登录名当用户名，用 API Key 当密码。",
-            })
         settings = load_settings()
+        user_id = str((data or {}).get("user_id") or "").strip()
+        if key == "***" and user == settings.get("danbooru_username"):
+            key = settings.get("danbooru_api_key") or ""
+        if not user or not key or key == "***" or not user_id.isascii() or not user_id.isdigit() or int(user_id) <= 0:
+            return web.json_response({"success": False, "error": "Danbooru Username, numeric User ID and API Key are required."})
         settings["danbooru_username"] = user
+        settings["danbooru_user_id"] = user_id
         settings["danbooru_api_key"] = key
-        save_settings(settings)
+        if not save_settings(settings):
+            return web.json_response({"success": False, "error": "Could not save Danbooru credentials."})
 
         def _public_err(exc):
             text = str(exc or "")

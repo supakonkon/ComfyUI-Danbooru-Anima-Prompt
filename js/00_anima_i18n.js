@@ -3037,7 +3037,12 @@
             "🔴 深度まで": "🔴 NSFWまで",
             "本机没有找到 Chrome，过不了 Danbooru 现在的 Cloudflare 验证。": "ComfyUIサーバーにChromeが見つかりません。DanbooruへのアクセスにはCloudflareの認証が必要です。",
             "没有结果（接口空返回，可点🔄强制刷新）": "APIから検索結果が返りませんでした。更新をお試しください。",
-            "加载标签": "タグを読み込み中"
+            "加载标签": "タグを読み込み中",
+            "Danbooru User ID is required for authenticated API access.": "Danbooruの認証付きAPIアクセスにはUser IDが必要です。",
+            "Danbooru rejected the authenticated API request (Cloudflare challenge).": "Danbooruの認証付きAPIアクセスがCloudflareに拒否されました。",
+            "Danbooru Username, numeric User ID and API Key are required.": "Danbooruのログイン名、数字のUser ID、API Keyを入力してください。",
+            "Could not save Danbooru credentials.": "Danbooruの認証情報を保存できませんでした。",
+            "Danbooru API Keys settings: enter your login name, numeric User ID and read-only API Key, then test the connection.": "DanbooruのAPI Keys設定で発行したRead-onlyキーとログイン名、数字のUser IDを入力し、接続テストを実行してください。"
     };
 
     function coerceLocale(raw) {
@@ -3395,7 +3400,7 @@
     }
 
 
-    var ANIMA_COMBO_EN = {"转空格": "Convert to spaces", "保留下划线": "Keep underscores", "(无)": "(none)"};
+    var ANIMA_COMBO_EN = {"D站模式": "Danbooru", "G站模式": "Gelbooru", "转空格": "Convert to spaces", "保留下划线": "Keep underscores", "(无)": "(none)"};
     var ANIMA_COMBO_ZH = {"Convert to spaces": "转空格", "Keep underscores": "保留下划线", "(none)": "(无)"};
     function animaWidgetText(src) {
         if (typeof src !== "string" || !src) return src;

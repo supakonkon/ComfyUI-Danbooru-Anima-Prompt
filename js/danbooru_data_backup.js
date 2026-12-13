@@ -1240,7 +1240,7 @@ app.registerExtension({
                     dbHead.querySelector("span:last-child").textContent = folded ? animaTxt("▲ 收起") : animaTxt("▼ 展开");
                 };
                 var dHint = document.createElement("div");
-                dHint.textContent = animaTxt("到 Danbooru 个人页点 Generate API Key。用户名填登录名，两个都要填。填上后，搜索按你的账号等级执行：不填或普通会员，一次最多 2 个标签、1000 页；Gold 是 6 个标签、5000 页，并能看被打码的标签；白金及以上标签数不限。Key 不会提高全站大约每秒 10 次的读取速度。两项都留空则继续匿名。");
+                dHint.textContent = animaTxt("Danbooru API Keys settings: enter your login name, numeric User ID and read-only API Key, then test the connection.");
                 dHint.style.cssText = "color:var(--anima-mute);font-size:12px;line-height:1.45;margin-bottom:8px;";
                 dbBody.appendChild(dHint);
                 var duLabel = document.createElement("div");
@@ -1253,6 +1253,16 @@ app.registerExtension({
                 duInp.placeholder = "Danbooru login";
                 duInp.style.cssText = "width:100%;padding:8px;border-radius:6px;border:1px solid var(--anima-line);background:var(--anima-bg);color:#e0e0e0;font-size:13px;box-sizing:border-box;margin-bottom:8px;";
                 dbBody.appendChild(duInp);
+                var diLabel = document.createElement("div");
+                diLabel.textContent = "Danbooru User ID";
+                diLabel.style.cssText = duLabel.style.cssText;
+                dbBody.appendChild(diLabel);
+                var diInp = document.createElement("input");
+                diInp.type = "text";
+                diInp.inputMode = "numeric";
+                diInp.placeholder = "User ID";
+                diInp.style.cssText = duInp.style.cssText;
+                dbBody.appendChild(diInp);
                 var dkLabel = document.createElement("div");
                 dkLabel.textContent = animaTxt("API Key");
                 dkLabel.style.cssText = "color:var(--anima-mute);font-size:12px;margin-bottom:3px;";
@@ -1277,12 +1287,14 @@ app.registerExtension({
                 var _dDirty = false;
                 function _markDDirty(){ _dDirty = true; }
                 duInp.addEventListener("input", _markDDirty);
+                diInp.addEventListener("input", _markDDirty);
                 dkInp.addEventListener("input", _markDDirty);
                 function _loadDCreds() {
                     fetch("/danbooru_anima/danbooru_auth").then(function(r){ return r.json(); }).then(function(d){
                         if (!d || d.success === false) return;
                         if (!_dDirty) {
                             duInp.value = d.username || "";
+                            diInp.value = d.user_id || "";
                             dkInp.value = d.api_key || "";
                         }
                         _dLoaded = true;
@@ -1293,9 +1305,10 @@ app.registerExtension({
                     var user = duInp.value.trim();
                     var key = dkInp.value.trim();
                     if (key === "***") return;
-                    fetch("/danbooru_anima/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({danbooru_username:user,danbooru_api_key:key})}).catch(function(){});
+                    fetch("/danbooru_anima/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({danbooru_username:user,danbooru_user_id:diInp.value.trim(),danbooru_api_key:key})}).catch(function(){});
                 }
                 duInp.addEventListener("change", _saveDCreds);
+                diInp.addEventListener("change", _saveDCreds);
                 dkInp.addEventListener("change", _saveDCreds);
                 dTest.onclick = async function(){
                     if (!_dLoaded) {
@@ -1310,7 +1323,7 @@ app.registerExtension({
                     dStat.style.color = "var(--anima-mute)";
                     dStat.textContent = "";
                     try {
-                        var r = await fetch("/danbooru_anima/danbooru_auth_test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:user,api_key:key})});
+                        var r = await fetch("/danbooru_anima/danbooru_auth_test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:user,user_id:diInp.value.trim(),api_key:key})});
                         var d = await r.json();
                         if (d.success) {
                             var lv = d.level ? ("（" + d.level + "）") : "";
@@ -1319,7 +1332,7 @@ app.registerExtension({
                             _dDirty = true;
                         } else {
                             dStat.style.color = "#f87171";
-                            dStat.textContent = d.error || animaTxt("未知错误");
+                            dStat.textContent = animaTxt(d.error || "未知错误");
                         }
                     } catch (e) {
                         dStat.style.color = "#f87171";

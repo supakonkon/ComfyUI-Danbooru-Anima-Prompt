@@ -26,6 +26,7 @@ MODEL_PRESETS = {
 DEFAULT_SETTINGS = {
     # Danbooru
     "danbooru_username": "",
+    "danbooru_user_id": "",
     "danbooru_api_key": "",
     # Gelbooru (注册后在 My Account 页面获取)
     "gelbooru_api_key": "",
