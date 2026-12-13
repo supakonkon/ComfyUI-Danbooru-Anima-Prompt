@@ -57,6 +57,13 @@
     w.__animaI18nV1 = true;
 
     var EN = {
+        "本机没有找到 Chrome，过不了 Danbooru 现在的 Cloudflare 验证。": "Chrome was not found in the ComfyUI server environment. Danbooru requires Cloudflare verification.",
+        "没有结果（接口空返回，可点🔄强制刷新）": "No results returned by the API. Try refreshing.",
+        "已选": "Selected",
+        "加载标签": "Loading tags",
+        "错误: ": "Error: ",
+        "张": "images",
+        "逐张": "One at a time",
         "关闭": "Close",
         "✕ 关闭": "✕ Close",
         "取消": "Cancel",
@@ -2453,7 +2460,7 @@
             "收藏置顶": "お気に入りを固定",
             "多选(0)": "複数選択 (0)",
             "多选(开)": "複数選択 (ON)",
-            "逐张": "個別実行",
+            "逐张": "1枚ずつ実行",
             "逐张(开)": "個別実行 (ON)",
             "标签模式": "タグモード",
             "原文模式": "原文モード",
@@ -3027,7 +3034,10 @@
             "明确": "NSFW (Explicit)",
             "🟡 敏感まで": "🟡 Sensitiveまで",
             "🟠 擦边まで": "🟠 Questionableまで",
-            "🔴 深度まで": "🔴 NSFWまで"
+            "🔴 深度まで": "🔴 NSFWまで",
+            "本机没有找到 Chrome，过不了 Danbooru 现在的 Cloudflare 验证。": "ComfyUIサーバーにChromeが見つかりません。DanbooruへのアクセスにはCloudflareの認証が必要です。",
+            "没有结果（接口空返回，可点🔄强制刷新）": "APIから検索結果が返りませんでした。更新をお試しください。",
+            "加载标签": "タグを読み込み中"
     };
 
     function coerceLocale(raw) {

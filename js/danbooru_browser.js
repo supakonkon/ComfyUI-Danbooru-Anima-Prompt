@@ -4212,7 +4212,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                                 var _emptyMsg = _totalPages > 0
                                     ? "没有结果（接口空返回，可点🔄强制刷新）"
                                     : "没有结果";
-                                gridContainer.innerHTML = '<div style="color:#a0a0a0;padding:30px;text-align:center;grid-column:1/-1;">' + _emptyMsg + '</div>';
+                                gridContainer.innerHTML = '<div style="color:#a0a0a0;padding:30px;text-align:center;grid-column:1/-1;">' + animaTxt(_emptyMsg) + '</div>';
                             }
                         } else {
                             renderGrid(data.posts, append);
@@ -4250,7 +4250,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         _le.style.cssText = "grid-column:1/-1;text-align:center;padding:12px 0;color:#f87171;font-size:12px;";
                         gridContainer.appendChild(_le);
                     } else {
-                        gridContainer.innerHTML = `<div style="color:#f87171;padding:30px;text-align:center;grid-column:1/-1;">${err.message}</div>`;
+                        const failure = document.createElement("div"); failure.style.cssText = "color:#f87171;padding:30px;text-align:center;grid-column:1/-1;"; failure.textContent = animaTxt(err.message || String(err)); gridContainer.replaceChildren(failure);
                     }
                 } finally {
                     _cfStop = true;
@@ -4877,22 +4877,22 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 if (cached) {
                     tagCache[post.id] = cached;
                     renderInfoBar(cached);
-                    pageInfo.textContent = `✅ 已选 #${post.id} | ${cached.all?.length || 0} tags`;
+                    pageInfo.textContent = `✅ ${animaTxt("已选")} #${post.id} | ${cached.all?.length || 0} tags`;
                     return;
                 }
 
                 /* overlay now triggered by tagBtn only */
-                pageInfo.textContent = `⏳ 加载 #${post.id} 标签...`;
+                pageInfo.textContent = `⏳ ${animaTxt("加载标签")} #${post.id}…`;
 
                 try {
                     const resp = await fetch(`/danbooru_anima/post/${post.id}`);
                     const data = await resp.json();
                     if (data.success && data.classified) {
                         tagCache[post.id] = data.classified;
-                        pageInfo.textContent = `✅ 已选 #${post.id} | ${data.classified.all?.length || 0} tags`;
+                        pageInfo.textContent = `✅ ${animaTxt("已选")} #${post.id} | ${data.classified.all?.length || 0} tags`;
                     }
                 } catch (err) {
-                    infoBar.textContent = `错误: ${err.message}`;
+                    infoBar.textContent = animaTxt("错误: ") + (err.message || String(err));
                 }
             };
 
