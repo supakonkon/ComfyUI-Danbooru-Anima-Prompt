@@ -30,4 +30,4 @@ GPL-3.0. Original author and third-party data attribution: [original documentati
 
 ## UI language
 
-Japanese localization follows ComfyUI's locale, covering node definitions and the main search, random prompt and settings interfaces. Untranslated secondary strings fall back to English or original text. Model prompts and stored widget values are unchanged.
+The Japanese locale localizes controls, settings and explanatory text while retaining the English node names and connection labels used in workflows and documentation. Artist Picker is displayed as Artist選択 in Japanese. Rating labels and model tags remain recognizable. Untranslated secondary strings fall back to English or their original text. Model prompts and stored widget values are unchanged.

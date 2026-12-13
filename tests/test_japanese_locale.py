@@ -20,8 +20,11 @@ class JapaneseLocaleTests(unittest.TestCase):
                     check(a[key], b[key])
         check(en, ja)
         self.assertEqual(set(en), set(ja))
-        self.assertEqual(ja["AnimaRandomPrompt"]["display_name"], "ランダムプロンプト")
-        self.assertEqual(ja["DanbooruBrowser"]["outputs"]["7"]["name"], "一般タグ")
+        for key in en:
+            expected = "Artist選択" if key == "ArtistPicker" else en[key]["display_name"]
+            self.assertEqual(ja[key]["display_name"], expected)
+            self.assertEqual(ja[key].get("outputs"), en[key].get("outputs"))
+        self.assertEqual(ja["AnimaRandomPrompt"]["inputs"]["roll_visual"]["name"], "構図・アングル")
 
     def test_backend_locale(self):
         spec = importlib.util.spec_from_file_location("ui_lang", ROOT / "py/ui_lang.py")
@@ -38,8 +41,14 @@ class JapaneseLocaleTests(unittest.TestCase):
         self.assertIsNotNone(match)
         dictionary = json.loads(match.group(1))
         self.assertEqual(dictionary["姿势"], "ポーズ")
-        self.assertEqual(dictionary["全部标签"], "全タグ")
-        self.assertEqual(dictionary["image"], "画像")
+        self.assertEqual(dictionary["全部标签"], "All Tags")
+        self.assertEqual(dictionary["image"], "image")
+        self.assertEqual(dictionary["画师"], "絵師")
+        self.assertEqual(dictionary["D站浏览器 (Danbooru Browser)"], "Danbooru Browser")
+        self.assertEqual(dictionary["🎲 随机提示词"], "🎲 Random Prompt")
+        self.assertEqual(dictionary["画师选择"], "Artist選択")
+        self.assertEqual(dictionary["✨ 视觉"], "✨ 構図・アングル")
+        self.assertFalse(any("画師" in value for value in dictionary.values()))
         self.assertIn('if (s.indexOf("ja") === 0) return "ja";', text)
 
 

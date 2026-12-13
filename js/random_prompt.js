@@ -128,7 +128,7 @@ modeWrap.appendChild(modeBtn);
 drawSec.appendChild(modeWrap);
 const dimGrid=document.createElement("div");dimGrid.className="arp-dims";
 function styleDim(wrap,on){if(on)wrap.classList.add("on");else wrap.classList.remove("on");}
-const dims=[["roll_attire","👕 服装","attire_n",1,8],["roll_posture","🤸 姿势","posture_n",1,8],["roll_expression","😊 表情","expression_n",1,5],["roll_background","🏞️ 背景","background_n",1,5],["roll_accessories","🎀 配饰","accessories_n",1,4],["roll_lighting","💡 光影","lighting_n",1,3],["roll_visual","✨ 风格","visual_n",1,3]];
+const dims=[["roll_attire","👕 服装","attire_n",1,8],["roll_posture","🤸 姿势","posture_n",1,8],["roll_expression","😊 表情","expression_n",1,5],["roll_background","🏞️ 背景","background_n",1,5],["roll_accessories","🎀 配饰","accessories_n",1,4],["roll_lighting","💡 光影","lighting_n",1,3],["roll_visual","✨ 视觉","visual_n",1,3]];
 const toggleBtns=[];const selEls=[];
 for(const[rk,lb,ck,df,mx]of dims){
   const wrap=document.createElement("div");wrap.className="arp-dim";
