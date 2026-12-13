@@ -30,4 +30,4 @@ GPL-3.0. Original author and third-party data attribution: [original documentati
 
 ## UI language
 
-The Japanese locale localizes controls, settings and explanatory text while retaining the English node names and connection labels used in workflows and documentation. Artist Picker is displayed as Artist選択 in Japanese. Rating labels and model tags remain recognizable. Untranslated secondary strings fall back to English or their original text. Model prompts and stored widget values are unchanged.
+Japanese localization prioritizes natural, recognizable Japanese UI wording over literal translation or English-only naming. Familiar names such as Danbooru Browser and Random Prompt remain in English; descriptive utility names and controls are localized where clearer. Artist Picker is displayed as Artist選択. Explicit is labeled NSFW (Explicit) without changing the rating filter. Model tags, internal keys and stored widget values are unchanged. Some secondary strings remain untranslated.

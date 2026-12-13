@@ -2831,9 +2831,9 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         const ratings = [
                             {v: [], l: animaTxt("🔘 全部")},
                             {v: ["general"], l: animaTxt("🟢 普通")},
-                            {v: ["general","sensitive"], l: animaTxt("🟡 敏感")},
-                            {v: ["general","sensitive","questionable"], l: animaTxt("🟠 擦边")},
-                            {v: ["general","sensitive","questionable","explicit"], l: animaTxt("🔴 深度")},
+                            {v: ["general","sensitive"], l: animaTxt(window.animaLang() === "ja" ? "🟡 敏感まで" : "🟡 敏感")},
+                            {v: ["general","sensitive","questionable"], l: animaTxt(window.animaLang() === "ja" ? "🟠 擦边まで" : "🟠 擦边")},
+                            {v: ["general","sensitive","questionable","explicit"], l: animaTxt(window.animaLang() === "ja" ? "🔴 深度まで" : "🔴 深度")},
                         ];
                         ratings.forEach(function(rt) {
                             var btn = $el('span', { textContent: rt.l, style: { padding: '3px 8px', borderRadius: '4px', fontSize: '11px', cursor: 'pointer', background: rt.v.join(',') === _rating.join(',') ? 'var(--anima-line)' : 'transparent', color: rt.v.join(',') === _rating.join(',') ? 'var(--anima-ink-mid)' : 'var(--anima-ink-soft)' }, onclick: function() {
