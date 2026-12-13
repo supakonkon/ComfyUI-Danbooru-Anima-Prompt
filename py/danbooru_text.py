@@ -17,12 +17,18 @@ class DanbooruText:
 class DanbooruTextConcat:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"separator": (["逗号+空格", "中文逗号+空格", "仅逗号", "空格", "换行", "逗号+换行", "分号+空格", "竖线+空格", "无分隔符"], {"default": "逗号+空格"})}, "optional": {"text1": ("STRING", {"forceInput": True}), "text2": ("STRING", {"forceInput": True}), "text3": ("STRING", {"forceInput": True}), "text4": ("STRING", {"forceInput": True}), "text5": ("STRING", {"forceInput": True}), "text6": ("STRING", {"forceInput": True})}}
+        return {"required": {"separator": (["Comma + space","Fullwidth comma + space","Comma","Space","Newline","Comma + newline","Semicolon + space","Pipe + space","None"], {"default": "Comma + space"})}, "optional": {"text1": ("STRING", {"forceInput": True}), "text2": ("STRING", {"forceInput": True}), "text3": ("STRING", {"forceInput": True}), "text4": ("STRING", {"forceInput": True}), "text5": ("STRING", {"forceInput": True}), "text6": ("STRING", {"forceInput": True})}}
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("text",)
     FUNCTION = "concat"
     CATEGORY = "Danbooru Anima"
-    def concat(self, separator="逗号+空格", **kwargs):
+    @classmethod
+    def VALIDATE_INPUTS(cls, separator="Comma + space"):
+        allowed = ["逗号+空格","中文逗号+空格","仅逗号","空格","换行","逗号+换行","分号+空格","竖线+空格","无分隔符","Comma + space","Fullwidth comma + space","Comma","Space","Newline","Comma + newline","Semicolon + space","Pipe + space","None"]
+        return True if separator in allowed else "Unknown text separator"
+
+    def concat(self, separator="Comma + space", **kwargs):
+        separator = {"Comma + space":"逗号+空格","Fullwidth comma + space":"中文逗号+空格","Comma":"仅逗号","Space":"空格","Newline":"换行","Comma + newline":"逗号+换行","Semicolon + space":"分号+空格","Pipe + space":"竖线+空格","None":"无分隔符"}.get(separator, separator)
         m = {"逗号+空格":", ", "中文逗号+空格":"， ", "仅逗号":",", "空格":" ", "换行":"\n", "逗号+换行":",\n", "分号+空格":"; ", "竖线+空格":" | ", "无分隔符":""}
         s = m.get(separator, ", ")
         p = []

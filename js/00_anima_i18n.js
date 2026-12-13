@@ -3586,10 +3586,11 @@
             if (Array.isArray(opts.values)) {
                 // The classifier and combiner now expose canonical English
                 // enum values. Migrate only those known legacy choices.
-                var canonical = {"D站模式":"Danbooru","G站模式":"Gelbooru","(无)":"(none)","保留下划线":"Keep underscores","转空格":"Convert to spaces"};
+                var canonical = {"D站模式":"Danbooru","G站模式":"Gelbooru","(无)":"(none)","保留下划线":"Keep underscores","转空格":"Convert to spaces","逗号+空格":"Comma + space","中文逗号+空格":"Fullwidth comma + space","仅逗号":"Comma","空格":"Space","换行":"Newline","逗号+换行":"Comma + newline","分号+空格":"Semicolon + space","竖线+空格":"Pipe + space","无分隔符":"None"};
                 var kind = node.type || node.comfyClass;
                 var migratedEnum = (kind === "DanbooruTagClassifier" && w.name === "分类模式") ||
-                    (kind === "AnimaPromptConverter" && ["safety_tag", "underscore_mode"].indexOf(w.name) >= 0);
+                    (kind === "AnimaPromptConverter" && ["safety_tag", "underscore_mode"].indexOf(w.name) >= 0) ||
+                    (kind === "DanbooruTextConcat" && w.name === "separator");
                 if (migratedEnum) {
                     if (canonical[w.value] && opts.values.indexOf(canonical[w.value]) >= 0) w.value = canonical[w.value];
                     opts.getOptionLabel = function (v) {

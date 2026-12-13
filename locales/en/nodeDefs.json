@@ -252,15 +252,15 @@
       "separator": {
         "name": "Separator",
         "options": {
-          "逗号+空格": "comma + space",
-          "中文逗号+空格": "Chinese comma + space",
-          "仅逗号": "comma only",
-          "空格": "space",
-          "换行": "newline",
-          "逗号+换行": "comma + newline",
-          "分号+空格": "semicolon + space",
-          "竖线+空格": "pipe + space",
-          "无分隔符": "none"
+          "Comma + space": "comma + space",
+          "Fullwidth comma + space": "Chinese comma + space",
+          "Comma": "comma only",
+          "Space": "space",
+          "Newline": "newline",
+          "Comma + newline": "comma + newline",
+          "Semicolon + space": "semicolon + space",
+          "Pipe + space": "pipe + space",
+          "None": "none"
         }
       }
     },
