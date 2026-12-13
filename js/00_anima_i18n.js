@@ -2556,7 +2556,7 @@
             "逗号+空格": "カンマ＋スペース",
             "中文逗号+空格": "全角カンマ＋スペース",
             "仅逗号": "カンマのみ",
-            "空格": "空白",
+            "空格": "スペース",
             "换行": "改行",
             "逗号+换行": "カンマ＋改行",
             "分号+空格": "セミコロン＋スペース",
@@ -2951,7 +2951,7 @@
             "看这个组合的成图": "この組み合わせで生成した画像を見る",
             "只看这位画师的单画师图": "この絵師のみの画像を見る",
             "这次输出": "今回の出力",
-            "只抽帖子数至少 1000 的画师。D站用 Animadex 已经统计好的数，G站用本地帖子数，合在一起抽。人多的更容易抽到。": "投稿数1000件以上の絵師をランダム生成します。DanbooruはAnimaDexの集計、Gelbooruはローカルの投稿数を使用し、投稿数が多いほど選ばれやすくなります。",
+            "只抽帖子数至少 1000 的画师。D站用 Animadex 已经统计好的数，G站用本地帖子数，合在一起抽。人多的更容易抽到。": "投稿数1,000件以上の絵師からランダムに選びます。DanbooruはAnimaDexの集計値、Gelbooruはローカルの投稿数を使用し、投稿数が多い絵師ほど選ばれやすくなります。",
             "抽几个。随机个数会在 2 到 5 之间": "選ぶ絵師の人数。ランダムの場合は2～5人",
             "随机个数": "ランダムな人数",
             "只抽收藏": "お気に入りから選ぶ",
@@ -2998,7 +2998,7 @@
             "点击收藏可搜索": "お気に入りをクリックして検索",
             "暂无收藏，快去浏览页点 ☆ 收藏吧": "お気に入りがありません。閲覧画面の☆で登録できます。",
             "💡 点击结果选中并输出 · 筛选下拉选择后自动刷新": "💡 結果をクリックして選択・出力。フィルター変更時は自動更新",
-            "🔀 随机一页 · 再点「随机」换一批": "🔀 ランダムなページを表示。「ランダム」で再ランダム生成",
+            "🔀 随机一页 · 再点「随机」换一批": "🔀 ランダムなページを表示。「ランダム」を押すと別のページに切り替わります。",
             "🚫 跳过收藏": "🚫 お気に入りを除外",
             "开启后，点随机不会出现已收藏的画师或角色": "ONではランダム検索からお気に入りの絵師・キャラを除外",
             " | 2号:": " | スロット2：",
@@ -3007,8 +3007,8 @@
             "🖼 输出提示词查看器": "🖼 Output Prompt Viewer",
             "💾 提示词收藏夹": "💾 プロンプトのお気に入り",
             "📋 组合": "📋 組み合わせ",
-            "🔀 随机一页 · 已跳过收藏 · 再点「随机」换一批": "🔀 ランダム表示（お気に入り除外）。「ランダム」で再ランダム生成",
-            "这批都是已收藏项，再点「随机」或关闭跳过收藏": "すべてお気に入り登録済みです。再ランダム生成するか、お気に入り除外をOFFにしてください。",
+            "🔀 随机一页 · 已跳过收藏 · 再点「随机」换一批": "🔀 ランダム表示（お気に入りを除外）。「ランダム」で別のページに切り替えます。",
+            "这批都是已收藏项，再点「随机」或关闭跳过收藏": "すべてお気に入り登録済みです。「ランダム」をもう一度押すか、お気に入り除外をOFFにしてください。",
             "🔍 去D站": "🔍 Danbooruで検索",
             "🔍 去G站": "🔍 Gelbooruで検索",
             "✅ 已发送": "✅ 送信済み",
@@ -3195,6 +3195,71 @@
             "🎲 Artist Picker",
             "✏️ Artist Picker",
             "🎨 Artist Picker"
+        ],
+        "DanbooruTagClassifier": [
+            "タグ分類",
+            "Tag Classifier",
+            "Tag Classifier"
+        ],
+        "TagMapper": [
+            "タグマッピング",
+            "Tag Mapper",
+            "Tag Mapper"
+        ],
+        "AnimaPromptConverter": [
+            "プロンプト結合",
+            "Prompt Combiner",
+            "Prompt Combiner"
+        ],
+        "DanbooruText": [
+            "テキスト",
+            "Text",
+            "Text"
+        ],
+        "DanbooruTextConcat": [
+            "テキスト連結",
+            "Text Concat",
+            "Text Concat"
+        ],
+        "DanbooruTextAdvanced": [
+            "テキスト（あいまい検索）",
+            "Text (fuzzy search)",
+            "Text (fuzzy search)"
+        ],
+        "DanbooruTextPassthrough": [
+            "テキスト（中継）",
+            "Text (passthrough)",
+            "Text (passthrough)"
+        ],
+        "DanbooruTagDedup": [
+            "タグの重複除去",
+            "Tag dedupe",
+            "Tag dedupe"
+        ],
+        "DanbooruTagPreview": [
+            "タグプレビュー",
+            "Tag preview",
+            "Tag preview"
+        ],
+        "AnimaImageScaleByAspectRatio": [
+            "Anima：アスペクト比を維持して拡縮",
+            "Anima: Scale by Aspect Ratio",
+            "Anima: Scale by Aspect Ratio"
+        ],
+        "AnimaResolutionSelector": [
+            "Anima：解像度選択",
+            "Anima Resolution Selector",
+            "Anima Resolution Selector"
+        ],
+        "AnimaGroupIgnoreManager": [
+            "グループ除外管理",
+            "Group Ignore Manager",
+            "Group Ignore Manager"
+        ],
+        "AnimaGroupMuteManager": [
+            "グループミュート管理",
+            "Group Mute Manager",
+            "Group Mute Manager"
         ]
     };
 
