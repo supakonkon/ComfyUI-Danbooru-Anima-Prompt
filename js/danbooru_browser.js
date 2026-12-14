@@ -4806,7 +4806,15 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         card.appendChild(ov);
                     }
                     _syncDbEachCard(card, post.id);
-                    card.onclick = () => selectPost(post, card);
+                    card.title = "ダブルクリックで選択・解除";
+                    card.ondblclick = (e) => {
+                        // Action buttons and the explicit multi-select checkbox
+                        // keep their existing single-click behavior.
+                        if (e.target.closest?.(".db-act-row, .db-multi-cb")) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        selectPost(post, card);
+                    };
                     card.addEventListener("contextmenu", (ev) => {
                         ev.preventDefault();
                         ev.stopPropagation();
