@@ -5193,7 +5193,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     searchInput.value = _dbStateInput;
                     _hotActive = _dbStateHot;
                     Object.assign(hotBtn.style, _hotActive ? _HOT_STYLE : _DEF_STYLE);
-                    _dbRestoreSelection(saved.selection ?? JSON.parse(selWidget?.value || "{}"));
+                    try { _dbRestoreSelection(saved.selection ?? JSON.parse(selWidget?.value || "{}")); } catch (_) {}
                 } else {
                     try { _dbRestoreSelection(JSON.parse(selWidget?.value || "{}")); } catch (_) {}
                 }

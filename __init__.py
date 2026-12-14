@@ -41,6 +41,8 @@ from .py.anima_image_scale import NODE_CLASS_MAPPINGS as ais_mappings
 from .py.anima_image_scale import NODE_DISPLAY_NAME_MAPPINGS as ais_display
 from .py.anima_resolution import NODE_CLASS_MAPPINGS as ars_mappings
 from .py.anima_resolution import NODE_DISPLAY_NAME_MAPPINGS as ars_display
+from .py.anima_reference_profiles import NODE_CLASS_MAPPINGS as ref_mappings
+from .py.anima_reference_profiles import NODE_DISPLAY_NAME_MAPPINGS as ref_display
 from .py.anima_group_ignore import NODE_CLASS_MAPPINGS as agi_mappings
 from .py.anima_group_ignore import NODE_DISPLAY_NAME_MAPPINGS as agi_display
 from .py.anima_group_mute import NODE_CLASS_MAPPINGS as agm_mappings
@@ -111,6 +113,7 @@ NODE_CLASS_MAPPINGS.update(apc_mappings)
 NODE_CLASS_MAPPINGS.update(nbp_mappings)
 NODE_CLASS_MAPPINGS.update(ais_mappings)
 NODE_CLASS_MAPPINGS.update(ars_mappings)
+NODE_CLASS_MAPPINGS.update(ref_mappings)
 NODE_CLASS_MAPPINGS.update(agi_mappings)
 NODE_CLASS_MAPPINGS.update(agm_mappings)
 NODE_CLASS_MAPPINGS.update(apick_mappings)
@@ -129,6 +132,7 @@ NODE_DISPLAY_NAME_MAPPINGS.update(apc_display)
 NODE_DISPLAY_NAME_MAPPINGS.update(nbp_display)
 NODE_DISPLAY_NAME_MAPPINGS.update(ais_display)
 NODE_DISPLAY_NAME_MAPPINGS.update(ars_display)
+NODE_DISPLAY_NAME_MAPPINGS.update(ref_display)
 NODE_DISPLAY_NAME_MAPPINGS.update(agi_display)
 NODE_DISPLAY_NAME_MAPPINGS.update(agm_display)
 NODE_DISPLAY_NAME_MAPPINGS.update(apick_display)
