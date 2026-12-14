@@ -274,36 +274,46 @@ function presetLabels(node, spec) {
     );
 }
 
+// Graph lifecycle and title-change events work in both Vue Nodes and
+// classic canvas. Do not depend on the legacy canvas drawing callback.
+const installedPresetLabels = new WeakMap();
+const observedPresetGraphs = new WeakSet();
+const presetSpec = node => PRESET_LABELS[node?.comfyClass || node?.type];
+
 function installPresetLabels(node, spec) {
-    const choice = widget(node, "choice");
-    if (!choice?.options) return;
-    choice.options.getOptionLabel = value => {
-        const i = spec.choices.indexOf(value);
-        return i < 0 ? String(value ?? "") : presetLabels(node, spec)[i];
-    };
+    if (installedPresetLabels.has(node)) return installedPresetLabels.get(node);
+    let previousLabels = null;
     const refresh = () => {
+        const choice = widget(node, "choice");
+        if (!choice?.options) return;
         const labels = presetLabels(node, spec);
+        const changed = !previousLabels || labels.some((label, i) => label !== previousLabels[i]);
+        if (changed || typeof choice.options.getOptionLabel !== "function") {
+            // Assign a new callback when titles change so Vue's computed
+            // options also invalidate, without changing the canonical values.
+            choice.options.getOptionLabel = value => {
+                const i = spec.choices.indexOf(value);
+                return i < 0 ? String(value ?? "") : labels[i];
+            };
+            previousLabels = labels;
+        }
+        let dirty = changed;
         for (let i = 0; i < spec.slots.length; i++) {
             if (!spec.slots[i]) continue;
             const input = node.inputs?.find(p => p.name === spec.slots[i]);
-            if (!input) continue;
-            // Recompute derived presentation even if a saved graph contains
-            // an obsolete label. Never change the actual input name.
-            const label = labels[i];
-            if (input.label !== label) input.label = label;
+            if (input && input.label !== labels[i]) {
+                input.label = labels[i];
+                dirty = true;
+            }
         }
+        if (dirty) node.setDirtyCanvas?.(true, true);
     };
-    // Refresh before canvas slot rendering, so title edits are reflected
-    // without modifying the source node or requiring a graph reload.
-    const draw = node.onDrawForeground;
-    node.onDrawForeground = function (...args) {
-        refresh();
-        return draw?.apply(this, args);
-    };
-    const configured = node.onGraphConfigured;
-    node.onGraphConfigured = function (...args) {
-        const result = configured?.apply(this, args);
-        refresh();
+    installedPresetLabels.set(node, refresh);
+    const added = node.onAdded;
+    node.onAdded = function (...args) {
+        const result = added?.apply(this, args);
+        observePresetGraph(this.graph);
+        if (!app.configuringGraph) refresh();
         return result;
     };
     const connected = node.onConnectionsChange;
@@ -312,12 +322,51 @@ function installPresetLabels(node, spec) {
         if (!app.configuringGraph) refresh();
         return result;
     };
+    const configured = node.onGraphConfigured;
+    node.onGraphConfigured = function (...args) {
+        const result = configured?.apply(this, args);
+        observePresetGraph(this.graph);
+        refresh();
+        return result;
+    };
+    observePresetGraph(node.graph);
+    if (!app.configuringGraph) refresh();
+    return refresh;
+}
+
+function refreshPresetGraph(graph) {
+    if (!graph) return;
+    observePresetGraph(graph);
+    for (const node of graph.nodes || graph._nodes || []) {
+        const spec = presetSpec(node);
+        if (spec) installPresetLabels(node, spec)();
+        if (node.subgraph) refreshPresetGraph(node.subgraph);
+    }
+}
+
+function observePresetGraph(graph) {
+    if (!graph?.events?.addEventListener || observedPresetGraphs.has(graph)) return;
+    observedPresetGraphs.add(graph);
+    graph.events.addEventListener("node:property:changed", event => {
+        if (event.detail?.property !== "title" || app.configuringGraph) return;
+        const source = graph.getNodeById?.(event.detail.nodeId);
+        const type = source?.comfyClass || source?.type;
+        if (type === "AnimaCharaPreset" || type === "AnimaStylePreset") {
+            refreshPresetGraph(graph);
+        }
+    });
 }
 
 app.registerExtension({
     name: "Anima.ReferencePresetLabels",
     nodeCreated(node) {
-        const spec = PRESET_LABELS[node.type || node.comfyClass];
+        const spec = presetSpec(node);
         if (spec) installPresetLabels(node, spec);
+    },
+    afterConfigureGraph(_missing, _app, context) {
+        refreshPresetGraph(context?.graph || app.rootGraph || app.graph);
+    },
+    afterLoadGraph() {
+        refreshPresetGraph(app.rootGraph || app.graph);
     },
 });
