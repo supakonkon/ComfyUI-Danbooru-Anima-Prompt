@@ -10,8 +10,8 @@ from __future__ import annotations
 class AnimaResolutionSelector:
     CATEGORY = "Danbooru Anima"
     FUNCTION = "get_resolution"
-    RETURN_TYPES = ("INT", "INT")
-    RETURN_NAMES = ("宽度", "高度")
+    RETURN_TYPES = ("INT", "INT", "INT")
+    RETURN_NAMES = ("宽度", "高度", "long_edge")
     DESCRIPTION = "选择 Anima 常用分辨率，或开启自定义宽高。"
 
     # Labels stay Chinese like TT; stored value is the full label string.
@@ -67,9 +67,9 @@ class AnimaResolutionSelector:
         if use_custom:
             w = max(64, min(8192, int(custom_width)))
             h = max(64, min(8192, int(custom_height)))
-            return (w, h)
+            return (w, h, max(w, h))
         w, h = self.RESOLUTIONS.get(resolution, (1024, 1024))
-        return (int(w), int(h))
+        return (int(w), int(h), int(max(w, h)))
 
 
 NODE_CLASS_MAPPINGS = {
