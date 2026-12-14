@@ -3330,13 +3330,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 style: { padding: "10px 12px", borderRadius: "6px", border: "none", background: "transparent", color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "18px" }
             });
             bmBtn.onclick = function() { if (window.animaBm) window.animaBm.show("danbooru", _openDbBookmark); };
-            const expandBtn = $el("button", {
-                textContent: "⛶", title: "拡大 / Restore", style: {
-                    padding: "10px 12px", borderRadius: "6px", border: "none",
-                    background: "transparent", color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "18px"
-                }
-            });
-            searchBar.append(searchInput, acList, searchBtn, refreshBtn, hotBtn, semBtn, bmBtn, favBtn, expandBtn, ratingBar);
+            searchBar.append(searchInput, acList, searchBtn, refreshBtn, hotBtn, semBtn, bmBtn, favBtn, ratingBar);
             // 排序栏插入到搜索栏下方
             // 等 DOM 挂载后插入排序栏
             setTimeout(function(){if(searchBar.parentNode)searchBar.parentNode.insertBefore(sortBar, searchBar.nextSibling);}, 100);
@@ -3670,6 +3664,22 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             };
             const gridContainer = $el("div", {
                 style: { flex: "1 1 0%", overflowY: "auto", padding: "6px", display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(150px, 100%), 1fr))", gridAutoRows: "10px", gap: "6px", alignContent: "start", minHeight: "0", minWidth: "0" }
+            });
+            // The Vue canvas forwards wheel events unless the containing
+            // capture-wheel element owns focus. Keep native gallery scrolling
+            // while the mouse is over the gallery, without intercepting canvas
+            // zoom gestures or installing a document-wide wheel listener.
+            container.dataset.captureWheel = "true";
+            gridContainer.tabIndex = 0;
+            gridContainer.addEventListener("pointerenter", () => {
+                if (!container.contains(document.activeElement)) {
+                    gridContainer.focus({ preventScroll: true });
+                }
+            });
+            gridContainer.addEventListener("pointerdown", () => {
+                if (!container.contains(document.activeElement)) {
+                    gridContainer.focus({ preventScroll: true });
+                }
             });
             // ── 无限加载：滚动接近底部自动加载下一页 ──
             // 采用地藏画廊的"前方缓冲张数"机制：ahead = 已加载总张数 - 已看张数 < 40 才加载
@@ -5150,38 +5160,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             nextBtn.onclick = () => doSearch(currentPage + 1);
 
             // ──── 注册 DOM Widget ────
-            // Keep the registered DOM widget mounted while temporarily enlarging its contents.
-            const widgetHost = $el("div", { style: { width: "100%", height: "100%", minHeight: "0", display: "flex" } });
-            widgetHost.appendChild(container);
-            this.addDOMWidget("danbooru_browser_ui", "div", widgetHost, { onDraw: () => {} });
-            let _dbExpanded = null;
-            const _dbResizeGallery = () => requestAnimationFrame(() => {
-                _dbReflowSpans();
-                requestAnimationFrame(_dbReflowSpans);
-            });
-            const _dbCloseExpanded = () => {
-                if (!_dbExpanded) return;
-                widgetHost.appendChild(container);
-                _dbExpanded.remove();
-                _dbExpanded = null;
-                expandBtn.textContent = "⛶";
-                expandBtn.title = "拡大";
-                _dbResizeGallery();
-            };
-            expandBtn.onclick = () => {
-                if (_dbExpanded) { _dbCloseExpanded(); return; }
-                _dbExpanded = $el("div", { style: {
-                    position: "fixed", inset: "12px", zIndex: 9000, display: "flex",
-                    background: "var(--anima-bg-deep, #181820)", border: "1px solid var(--anima-line)",
-                    borderRadius: "8px", boxShadow: "0 0 0 12px rgba(0,0,0,.7)", overflow: "hidden"
-                } });
-                document.body.appendChild(_dbExpanded);
-                _dbExpanded.appendChild(container);
-                if (typeof window.applyAnimaPopupSkin === "function") window.applyAnimaPopupSkin(_dbExpanded);
-                expandBtn.textContent = "↙";
-                expandBtn.title = "元のサイズに戻す";
-                _dbResizeGallery();
-            };
+            this.addDOMWidget("danbooru_browser_ui", "div", container, { onDraw: () => {} });
 
             // 右侧「参数/信息」栏打开时，ComfyUI 会按 DOM 实测宽度回写节点。
             // 这个大界面没有下限，宽度会被收成两百多像素并记住，图库就只剩一两列。
@@ -5219,7 +5198,6 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 try { node.setDirtyCanvas(true, true); } catch (e) {}
             }
             function _dbGuardWidth() {
-                if (_dbExpanded) return;
                 var host0 = container.closest("[data-node-id]");
                 if (host0 && host0.getAttribute("data-collapsed") != null) return;
                 var w = _dbReadWidth();
@@ -5243,16 +5221,12 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             };
             let _dbRO = null;
             if (window.ResizeObserver) {
-                _dbRO = new ResizeObserver(function() {
-                    if (_dbExpanded) _dbResizeGallery();
-                    else _dbGuardWidth();
-                });
+                _dbRO = new ResizeObserver(function() { _dbGuardWidth(); });
                 _dbRO.observe(container);
             }
             const _dbPreviousRemoved = node.onRemoved;
             node.onRemoved = function () {
                 _dbCloseImagePreview();
-                _dbCloseExpanded();
                 _dbRO?.disconnect();
                 _dbStopPoll();
                 clearInterval(node._dbAdexTimer);
