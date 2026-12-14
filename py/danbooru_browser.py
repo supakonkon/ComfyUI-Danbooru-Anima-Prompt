@@ -2394,6 +2394,18 @@ class DanbooruBrowser:
         # IMAGE 端口没接线 → 跳过图片下载，仅输出 tag
         _skip_img = not data.get("image_connected", True)
         archive = data.get("_archive") or {}
+        # Local CPU runs execute here. Modal jobs already carry a NAS-prepared
+        # archive in the prompt; never record them a second time on the worker.
+        if not archive and str(history.root()) == "/opt/ComfyUI/input/danbooru_history" and history.root().is_dir():
+            import uuid
+            local_inputs = {"selection_data": selection_data, "node_settings": node_settings,
+                            "_tag_fusion": (kwargs or {}).get("_tag_fusion", "{}")}
+            try:
+                pids, _ = history.prepare_prompt({"local": {"class_type": "DanbooruBrowser", "inputs": local_inputs}})
+                archive = json.loads(local_inputs["selection_data"]).get("_archive") or {}
+                history.record(pids, "local:" + uuid.uuid4().hex)
+            except Exception as exc:
+                print(f"[Danbooru history] Local archive failed: {exc}")
 
         # 从 node_settings 解析 original_resolution
         try:

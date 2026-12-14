@@ -5116,7 +5116,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     for(const post of page){
                         const card=$el("div",{style:{position:"relative",cursor:"pointer",border:"2px solid #555",borderRadius:"5px",overflow:"hidden",userSelect:"none"}});
                         const image=$el("img",{loading:"lazy",draggable:false,src:"/danbooru_anima/history/"+post.id+"/thumb",style:{width:"100%",height:"150px",objectFit:"contain"}});
-                        const detail=$el("div",{textContent:"#"+post.id+" · "+post.use_count+"回",style:{padding:"4px",fontSize:"12px"}});
+                        const detail=$el("div",{textContent:"#"+post.id+" · "+post.use_count+"回"+(post.original_saved?"":" · 原本なし"),style:{padding:"4px",fontSize:"12px"}});
                         const date=$el("div",{textContent:post.last_used?new Date(post.last_used).toLocaleString():"",style:{padding:"4px",fontSize:"11px"}});
                         card.title="ダブルクリックで再利用\n"+post.tags;
                         card.append(image,detail,date);
@@ -5130,6 +5130,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             if(Number(selectedPostId)===Number(post.id)){
                                 selectedPostId=null;
                             }
+                            tagCache[post.id] = post.classified;
                             await selectPost(post,card);
                             d.close();
                             for(const ch of gridContainer.querySelectorAll(".db-img-card")){

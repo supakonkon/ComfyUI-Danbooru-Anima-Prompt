@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 from PIL import Image
 
 _LOCK = threading.RLock()
+_IMPORT_LOCK = threading.Lock()
 _PREFIX = "danbooru_history"
 _GROUPS = ("all", "quality_meta", "count", "character", "series", "artist", "general")
 _MAX_BYTES = 64 * 1024 * 1024
@@ -232,7 +233,11 @@ def prepare(pid, hint=None):
                 if not raw:
                     continue
                 try:
-                    entry = _blob(pid, kind, raw)
+                    prior = meta["files"].get("original") if kind == "reference" else None
+                    if _valid_file(pid, prior) and prior.get("sha256") == hashlib.sha256(raw).hexdigest():
+                        entry = dict(prior)
+                    else:
+                        entry = _blob(pid, kind, raw)
                     entry["url"] = url
                     meta["files"][kind] = entry
                     break
@@ -444,4 +449,11 @@ def register_routes(routes):
 
     @routes.post("/danbooru_anima/history_import_outputs")
     async def history_import(request):
-        return web.json_response(await asyncio.to_thread(import_outputs))
+        if not _IMPORT_LOCK.acquire(blocking=False):
+            return web.json_response({"error": "Import already running"}, status=409)
+        def run():
+            try:
+                return import_outputs()
+            finally:
+                _IMPORT_LOCK.release()
+        return web.json_response(await asyncio.to_thread(run))
