@@ -58,5 +58,152 @@ class DefaultMappingsTests(unittest.TestCase):
         self.assertIn("animaTagTranslation", (ROOT / "js/danbooru_browser.js").read_text(encoding="utf-8"))
 
 
+class BrowserOutputBlacklistTests(unittest.TestCase):
+    """Exercise the production browser output paths without network or GPU."""
+
+    REQUIRED = {"censored", "bar_censor", "mosaic_censoring", "convenient_censoring"}
+    KEYS = ("all", "quality_meta", "count", "character", "series", "artist", "general")
+
+    def setUp(self):
+        import ast
+        import threading
+
+        source = ROOT / "py/danbooru_browser.py"
+        parsed = ast.parse(source.read_text(encoding="utf-8"))
+        wanted = {"_get_blacklist_set", "_norm_pid", "_post_from_selection"}
+        items = []
+        for node in parsed.body:
+            if isinstance(node, ast.FunctionDef) and node.name in wanted:
+                items.append(node)
+            elif isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "_DEFAULT_OUTPUT_BLACKLIST"
+                for target in node.targets
+            ):
+                items.append(node)
+            elif isinstance(node, ast.ClassDef) and node.name == "DanbooruBrowser":
+                node.body = [
+                    method for method in node.body
+                    if isinstance(method, ast.FunctionDef)
+                    and method.name in {"_filter_groups", "_get_post_tags", "browse"}
+                ]
+                items.append(node)
+
+        tags = ["standing", "smile", "outdoors", "censored", "bar_censor",
+                "mosaic_censoring", "convenient_censoring", "user_blocked"]
+        self.image = object()
+        self.settings = {"blacklist_tags": "USER_BLOCKED"}
+        self.groups = {key: [] for key in self.KEYS}
+        self.groups["all"] = tags + ["1girl", "highres"]
+        self.groups["general"] = tags
+        self.groups["count"] = ["1girl"]
+        self.groups["quality_meta"] = ["highres"]
+        self.cache = {}
+        self.namespace = {
+            "json": json,
+            "load_settings": lambda: self.settings,
+            "_result_cache": self.cache,
+            "_result_cache_lock": threading.Lock(),
+            "_seed_post_cache": lambda *a, **k: None,
+            "_get_post_cached": lambda pid: {"tag_string": " ".join(self.groups["all"])},
+            "get_tag_categories_batch": lambda tags: {},
+            "classify_tags": lambda tags, categories: self.groups,
+            "classify_general": lambda tags: (
+                {key: list(tags) if key == "pose" else [] for key in classifier.ALL_SUB_KEYS}, []
+            ),
+            "_precache_browse": lambda *a, **k: {"image": self.image},
+        }
+        exec(compile(ast.Module(body=items, type_ignores=[]), str(source), "exec"), self.namespace)
+        self.browser = self.namespace["DanbooruBrowser"]()
+        self.browser._placeholder_image = lambda: self.image
+
+    def assert_clean_output(self, output):
+        tags = set()
+        for text in output[1:]:
+            tags.update(t.strip().lower() for t in text.replace("\n", ",").split(","))
+        self.assertFalse(tags & (self.REQUIRED | {"user_blocked"}), tags)
+        self.assertTrue({"standing", "smile", "outdoors", "1girl", "highres"} <= tags)
+        self.assertTrue({"standing", "smile", "outdoors"} <=
+                        {t.strip() for t in output[7].replace("\n", ",").split(",")})
+        self.assertIn("1girl", output[3])
+
+    def test_mandatory_and_user_blacklists(self):
+        get_blacklist = self.namespace["_get_blacklist_set"]
+        self.assertEqual(get_blacklist(), self.REQUIRED | {"user_blocked"})
+        self.settings.clear()
+        self.assertEqual(get_blacklist(), self.REQUIRED)
+        with patch.dict(self.namespace, {"load_settings": lambda: None}):
+            self.assertEqual(get_blacklist(), self.REQUIRED)
+
+    def test_single_multi_fusion_with_and_without_cached_tags(self):
+        cases = [
+            ({"post_id": 1}, {}),
+            ({"selections": [{"post_id": 1}, {"post_id": 2}],
+              "merge": {key: True for key in self.KEYS}}, {}),
+            ({"selections": [{"post_id": 1}, {"post_id": 2}], "merge": {}}, {}),
+            ({"post_id": 1}, {"_tag_fusion": json.dumps({"1": [1], "2": [2], "3": [3]})}),
+        ]
+        for cached in (False, True):
+            for image_connected in (False, True):
+                self.cache.clear()
+                if cached:
+                    for pid in (1, 2, 3):
+                        self.cache[(pid, False)] = {
+                            **{key: ", ".join(value) for key, value in self.groups.items()},
+                            "image": self.image,
+                        }
+                for selection, kwargs in cases:
+                    with self.subTest(cached=cached, image_connected=image_connected, selection=selection, kwargs=kwargs):
+                        payload = json.dumps({**selection, "image_connected": image_connected})
+                        self.assert_clean_output(self.browser.browse(selection_data=payload, **kwargs))
+
+    def test_raw_source_metadata_is_not_mutated(self):
+        before = {key: list(value) for key, value in self.groups.items()}
+        self.browser.browse(selection_data=json.dumps({"post_id": 1, "image_connected": False}))
+        self.assertEqual(self.groups, before)
+
+
+    def test_anima_prompt_pipeline(self):
+        import ast
+        import re
+
+        output = self.browser.browse(
+            selection_data=json.dumps({"post_id": 1, "image_connected": False})
+        )
+
+        def classify_fixture(tags, categories):
+            return {"all": tags, "general": tags}
+
+        with patch.object(classifier, "classify_tags", side_effect=classify_fixture), \
+             patch.object(classifier, "_load_user_mappings", return_value={}), \
+             patch.object(classifier, "_load_pattern_rules", return_value={}):
+            categorized = classifier.DanbooruTagClassifier().classify(
+                output[7], 启用API查询=False
+            )
+
+        def load_class(path, name, namespace):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
+            exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
+            return namespace[name]()
+
+        concat = load_class(ROOT / "py/danbooru_text.py", "DanbooruTextConcat", {})
+        general = concat.concat(
+            text1=categorized[8], text2=categorized[9],
+            text3=categorized[10], text4=categorized[12],
+        )[0]
+        converter = load_class(
+            ROOT / "py/anima_prompt_builder.py", "PromptCombinator",
+            {"re": re, "classify_general": classifier.classify_general}
+        )
+        for underscore_mode in ("Keep underscores", "Convert to spaces"):
+            prompt = converter.convert(
+                count_tags=output[3], general_tags=general,
+                model_type="Anima", underscore_mode=underscore_mode,
+            )[0]
+            tokens = {x.strip().lower().replace(" ", "_") for x in prompt.split(",")}
+            self.assertFalse(tokens & self.REQUIRED, tokens)
+            self.assertTrue({"standing", "smile", "outdoors", "1girl"} <= tokens, tokens)
+
+
 if __name__ == "__main__":
     unittest.main()

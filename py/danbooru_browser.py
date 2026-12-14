@@ -2252,13 +2252,16 @@ _PORT_UNCLASSIFIED = "未分类标签"
 # 融合模式子分类需要的函数
 from .tag_classifier import classify_general
 
+_DEFAULT_OUTPUT_BLACKLIST = frozenset({"censored", "bar_censor", "mosaic_censoring", "convenient_censoring"})
+
+
 def _get_blacklist_set():
-    """从设置中读取黑名单标签，返回 set"""
+    """Combine mandatory output exclusions with the existing user blacklist."""
     try:
         raw = load_settings().get("blacklist_tags", "") or ""
-        return {"censored"} | {t.strip().lower() for t in raw.replace(",", " ").split() if t.strip()}
+        return set(_DEFAULT_OUTPUT_BLACKLIST) | {t.strip().lower() for t in raw.replace(",", " ").split() if t.strip()}
     except Exception:
-        return {"censored"}
+        return set(_DEFAULT_OUTPUT_BLACKLIST)
 
 class DanbooruBrowser:
     """
