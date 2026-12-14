@@ -907,6 +907,37 @@ app.registerExtension({
             let _seenIds = new Set();
             let _searchGen = 0;
             let currentPosts = [];
+            let _historyMode = false, _historyPage = 1, _historyRows = [];
+            let _lastArchiveImagePost = null;
+            const _historyImageUrl = (post, kind) => {
+                const id = Number(post?.id);
+                if (!Number.isSafeInteger(id) || id <= 0) throw Error("Invalid history post ID");
+                return "/danbooru_anima/history/" + id + "/" + kind;
+            };
+            const _dbImageSource = url => /^\/danbooru_anima\/history\/[1-9]\d*\/(?:thumb|reference|original)$/.test(url)
+                ? url : "/danbooru_anima/image_proxy?url=" + encodeURIComponent(url);
+            const _tagImageSource = (url, original = false) => _lastArchiveImagePost
+                ? _historyImageUrl(_lastArchiveImagePost, original && _lastArchiveImagePost.original_saved ? "original" : "reference")
+                : _dbImageSource(url);
+            const _historyTime = value => {
+                const t = Date.parse(value || "");
+                return Number.isFinite(t) ? t : -Infinity;
+            };
+            const _historySortRows = (rows, mode, query) => {
+                const terms = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+                const count = p => Number(p.use_count) || 0;
+                const latest = (a,b) => _historyTime(b.last_used) - _historyTime(a.last_used);
+                return rows.filter(p => terms.every(t => (String(p.id) + " " + (p.tags || "")).toLowerCase().includes(t)))
+                    .sort((a,b) => (mode === "count" ? count(b)-count(a) || latest(a,b) : latest(a,b) || count(b)-count(a))
+                        || Number(b.id)-Number(a.id));
+            };
+            const _historyTimeLabel = value => {
+                const t = _historyTime(value);
+                return Number.isFinite(t) ? new Date(t).toLocaleString("ja-JP", {
+                    year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", second:"2-digit",
+                    hour12:false, timeZone:"Asia/Tokyo"
+                }) : "不明";
+            };
             const postById = (id) => {
                 const n = Number(id);
                 return currentPosts.find(p => Number(p.id) === n) || null;
@@ -3335,7 +3366,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 style: { padding: "10px 12px", border: "none", background: "transparent",
                     color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "18px" }
             });
-            historyBtn.onclick = () => openUsageHistory();
+            historyBtn.onclick = () => _historyMode ? closeUsageHistory() : openUsageHistory();
             searchBar.append(searchInput, acList, searchBtn, refreshBtn, hotBtn, semBtn, bmBtn, favBtn, historyBtn, ratingBar);
             // 排序栏插入到搜索栏下方
             // 等 DOM 挂载后插入排序栏
@@ -3363,6 +3394,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             // ── 页码指示器（地藏画廊同款）：滚动时找视口内第一张可见卡片，显示其所属页 ──
             let _pageScrollTimer = null;
             const _updatePageIndicator = () => {
+                if (_historyMode) return;
                 try {
                     const _gr = gridContainer.getBoundingClientRect();
                     const _first = Array.from(gridContainer.querySelectorAll(".db-img-card")).find(ch => {
@@ -3441,8 +3473,8 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         };
                     }
                     _bigOrig.onclick = () => {
-                        if (_bigImg && _bigImg.dataset.orig === "1") { _bigImg.src = "/danbooru_anima/image_proxy?url=" + encodeURIComponent(_lastThumbUrl || ""); _bigImg.dataset.orig = "0"; _bigOrig.textContent = animaTxt("📥 查看原图"); }
-                        else if (_bigImg) { _bigImg.dataset.orig = "1"; _bigImg.src = "/danbooru_anima/image_proxy?url=" + encodeURIComponent(_lastOrigUrl || _lastThumbUrl || ""); _bigOrig.textContent = animaTxt("↩ 返回预览"); }
+                        if (_bigImg && _bigImg.dataset.orig === "1") { _bigImg.src = _tagImageSource(_lastThumbUrl || ""); _bigImg.dataset.orig = "0"; _bigOrig.textContent = animaTxt("📥 查看原图"); }
+                        else if (_bigImg) { _bigImg.dataset.orig = "1"; _bigImg.src = _tagImageSource(_lastOrigUrl || _lastThumbUrl || "", true); _bigOrig.textContent = animaTxt("↩ 返回预览"); }
                     };
                 }
                 const _bigSave = overlayContent.querySelector(".db-tag-big-save");
@@ -3450,7 +3482,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     _bigSave.onclick = async () => {
                         try {
                             const _u = (_lastIsVideo ? (_lastThumbUrl || "") : (_lastOrigUrl || _lastThumbUrl || ""));
-                            const r = await fetch("/danbooru_anima/image_proxy?url=" + encodeURIComponent(_u));
+                            const r = await fetch(_tagImageSource(_u, !_lastIsVideo));
                             const b = await r.blob();
                             const a = document.createElement("a");
                             a.href = URL.createObjectURL(b);
@@ -3665,7 +3697,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             let _endReached = false;
             const _calcColWidth = () => {
                 const w = gridContainer.clientWidth || 600;
-                const cols = Math.max(2, Math.floor((w + 6) / (150 + 6)));
+                const cols = Math.max(_historyMode ? 1 : 2, Math.floor((w + 6) / ((_historyMode ? 220 : 150) + 6)));
                 return (w - 6 * (cols - 1)) / cols;
             };
             const gridContainer = $el("div", {
@@ -3749,7 +3781,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 } catch(e) {}
             };
             const _loadMore = () => {
-                if (isLoading) return;
+                if (_historyMode || isLoading) return;
                 // 2.0 里滚动区如果跟着内容一起变高，clientHeight 会超过节点尺寸，这时再加载就会无限向下长
                 const _cap = (node.size && node.size[1]) || 0;
                 const _ch = gridContainer.clientHeight || 0;
@@ -3831,6 +3863,14 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             window._dbVisPollers.push(node._dbVisEntry);
             container.appendChild(fusionBar);
             container.appendChild(pageToolbar);
+            const historyControls = $el("div", {style:{display:"none",flexShrink:0,alignItems:"center",gap:"8px",padding:"5px 8px",flexWrap:"wrap",borderBottom:"1px solid var(--anima-line)"}});
+            const historyTitle = $el("strong", {textContent:"使用履歴",style:{fontSize:"14px",color:"var(--anima-accent-soft)"}});
+            const historyQuery = $el("input", {placeholder:"履歴を検索（タグ・Post ID）",style:{flex:"1 1 160px",minWidth:"0",padding:"5px 8px",color:"#e0e0e0",background:"var(--anima-bg-deep)",border:"1px solid var(--anima-line)",borderRadius:"4px"}});
+            const historySort = $el("select", {style:{padding:"5px 8px",color:"#e0e0e0",background:"var(--anima-bg-deep)",border:"1px solid var(--anima-line)",borderRadius:"4px"}});
+            historySort.innerHTML = '<option value="latest">最新使用順</option><option value="count">使用回数順</option>';
+            historySort.value = "latest";
+            historyControls.append(historyTitle, historyQuery, historySort);
+            container.appendChild(historyControls);
             container.appendChild(gridContainer);
 
             // ═══════════ 底栏 ═══════════
@@ -4190,12 +4230,13 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             }
             let _currentForceTags = null;
             node.__dbSearch = (q) => { try { searchInput.value = q; _currentForceTags = null; doSearch(1); } catch(e){} };
-                const doSearch = async (page = 1, forceTags = null, append = false, force = false, tail = false) => {
+                const doSearch = async (page = 1, forceTags = null, append = false, force = false, tail = false, keepSelection = false) => {
+                if (_historyMode) leaveHistoryMode();
                 const _gen = append ? _searchGen : (++_searchGen);
                 if (!append) { doSearch._scoreRetry = 0; doSearch._scoreRetrying = false; }
                 isLoading = true;
-                if (_multiEnabled && !(_queueEach && append)) clearMultiSel();
-                if (!append) _eachQueued.clear();
+                if (!keepSelection && _multiEnabled && !(_queueEach && append)) clearMultiSel();
+                if (!keepSelection && !append) _eachQueued.clear();
                 if (!append) { _dumpLeft = null; _lastBeforeId = null; _lastBeforeScore = null; _seenIds = new Set(); _onTail = !!tail; }
                 if (forceTags !== null) _currentForceTags = forceTags;
                 else if (!page || page === 1) {
@@ -4335,6 +4376,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         }
                     }
                 } catch (err) {
+                    if (_gen !== _searchGen) return;
                     if (append) {
                         const _le = document.createElement("div");
                         _le.textContent = animaTxt("⚠️ 加载失败：") + (err.message || err);
@@ -4352,7 +4394,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         const _ld2 = document.getElementById("db-loading");
                         if (_ld2) _ld2.remove();
                     }
-                    doSearch._scoreRetrying = false;
+                    if (_gen === _searchGen) doSearch._scoreRetrying = false;
                 }
             };
 
@@ -4491,7 +4533,10 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 dialog.remove();
             };
             const _dbOpenImagePreview = (post) => {
-                const urls = [...new Set((post.is_video
+                const urls = post._archiveHistory ? [
+                    ...(post.original_saved ? [_historyImageUrl(post,"original")] : []),
+                    _historyImageUrl(post,"reference"), _historyImageUrl(post,"thumb")
+                ] : [...new Set((post.is_video
                     ? [post.sample_url, post.preview_url]
                     : [post.large_url, post.sample_url, post.preview_url, post.file_url]
                 ).filter(u => typeof u === "string" && u.trim()))];
@@ -4518,7 +4563,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 status.style.cssText = "position:absolute;bottom:8px;left:8px;padding:4px 8px;border-radius:4px;background:rgba(0,0,0,.7);pointer-events:none;";
                 let index = 0;
                 const load = () => {
-                    image.src = "/danbooru_anima/image_proxy?url=" + encodeURIComponent(urls[index]);
+                    image.src = _dbImageSource(urls[index]);
                 };
                 image.onload = () => { status.hidden = true; };
                 image.onerror = () => {
@@ -4571,7 +4616,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     if (post.id == null || _sid === "" || _seenIds.has(_sid)) continue;
                     _seenIds.add(_sid);
                     // 跳过已被下架/无图片的帖子（仿地藏画廊：渲染层直接不显示）
-                    if (!(post.preview_url || post.sample_url || post.large_url)) continue;
+                    if (!post._archiveHistory && !(post.preview_url || post.sample_url || post.large_url)) continue;
                     // 瀑布流占位：按宽高比算 span 行数
                     let _spans = 2;
                     if (post.width && post.height) {
@@ -4588,31 +4633,37 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             background: "linear-gradient(165deg,var(--anima-well) 0%,var(--anima-bg-deep) 72%)",
                         }
                     });
-                    card.dataset.galleryPage = currentPage;
+                    card.dataset.galleryPage = _historyMode ? _historyPage : currentPage;
                     card._postId = post.id;
                     card.dataset.postid = post.id;
 
                     const _hdUrl = post.sample_url || post.large_url || post.preview_url || "";
                     const img = $el("img", {
                         loading: "lazy",
-                        src: `/danbooru_anima/image_proxy?url=${encodeURIComponent(post.preview_url || post.sample_url || "")}`,
+                        src: post._archiveHistory ? _historyImageUrl(post,"thumb") : _dbImageSource(post.preview_url || post.sample_url || ""),
                         "data-large-url": post.large_url || "",
-                        "data-hd": `/danbooru_anima/image_proxy?url=${encodeURIComponent(_hdUrl)}`,
+                        "data-hd": post._archiveHistory ? _historyImageUrl(post,"reference") : _dbImageSource(_hdUrl),
                         draggable: false,
                         style: { display: "block", width: "100%", height: "auto", background: "transparent" },
                         onerror: function() {
                             // 图片失效（已被下架/404）→ 隐藏整卡，不显示破图
+                            if (post._archiveHistory) {
+                                const candidates = [_historyImageUrl(post,"thumb"), _historyImageUrl(post,"reference"),
+                                    ...(post.original_saved ? [_historyImageUrl(post,"original")] : [])];
+                                const failed = this._archiveFailed || (this._archiveFailed = new Set());
+                                failed.add(this.getAttribute("src"));
+                                const next = candidates.find(u => !failed.has(u));
+                                if (next) { this.src = next; return; }
+                                this.alt = "保存画像を取得できません";
+                                this.style.minHeight = "90px";
+                                _dbReflowCard(card);
+                                return;
+                            }
                             try { const _pc = this.closest(".db-img-card"); if (_pc) _pc.style.display = "none"; } catch(e) {}
                         },
                         onload: function() {
                             // 图加载后按实际渲染高度重算 span（与图完全贴合，无黑边）
-                            const _ih = this.clientHeight || 0;
-                            if (_ih > 0) {
-                                const _sp2 = Math.max(1, Math.ceil((_ih + 6) / 16));
-                                if (card.style.gridRowEnd !== "span " + _sp2) {
-                                    card.style.gridRowEnd = "span " + _sp2;
-                                }
-                            }
+                            _dbReflowCard(card);
                         }
                     });
                     // 缩略图起步：进视口（±200px）才换高清（地藏画廊机制，省内存/渲染）
@@ -4651,6 +4702,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                                 } catch {}
                             }
                         }
+                        _lastArchiveImagePost = post._archiveHistory ? post : null;
                         _lastThumbUrl = url;
                         _lastOrigUrl = post.file_url || post.large_url || url;
                         _lastIsVideo = !!post.is_video;
@@ -4780,6 +4832,16 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     const actRow = $el("div", { className: "db-act-row" });
                     actRow.append(favImgBtn, tagBtn, clsBtn, zoomBtn);
                     card.append(img, scoreBadge, multiCb, rb, actRow);
+                    if (post._archiveHistory) {
+                        const meta = $el("div",{className:"db-history-meta",style:{padding:"5px 7px",minHeight:"42px",boxSizing:"border-box",background:"var(--anima-bg-deep)",color:"#f1f5f9",lineHeight:"1.35",overflowWrap:"anywhere"}});
+                        meta.append(
+                            $el("div",{textContent:"使用 "+(Number(post.use_count)||0)+"回 · #"+post.id,style:{fontSize:"14px",fontWeight:"bold",color:"#fbbf24"}}),
+                            $el("div",{textContent:"最新 "+_historyTimeLabel(post.last_used),style:{fontSize:"12px",color:"#e2e8f0"}})
+                        );
+                        if (!post.original_saved) meta.title = "原本なし（保存済み参照画像を使用）";
+                        card.append(meta);
+                        actRow.style.bottom = "42px";
+                    }
                     if (videoBadge) card.append(videoBadge);
                     // 恢复融合角标（翻页/无限加载后保持选中显示）
                     if (_tagFusionEnabled) {
@@ -4866,11 +4928,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 setTimeout(() => {
                     try {
                         gridContainer.querySelectorAll(".db-img-card").forEach(_cd => {
-                            const _im = _cd.querySelector("img");
-                            if (_im && _im.clientHeight > 0) {
-                                const _sp = Math.max(1, Math.ceil((_im.clientHeight + 6) / 16));
-                                if (_cd.style.gridRowEnd !== "span " + _sp) _cd.style.gridRowEnd = "span " + _sp;
-                            }
+                            _dbReflowCard(_cd);
                         });
                     } catch(e) {}
                 }, 180);
@@ -5084,74 +5142,94 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 }
             };
 
-            // Separate, scrollable archive view; normal search state stays intact.
-            let historyDialog = null;
+            // History uses the normal gallery and page toolbar. It never
+            // issues Danbooru search requests or overwrites saved search state.
+            const HISTORY_PAGE_SIZE = 40;
+            let _historyLoading = false;
+            let _historyError = "";
+            const _historyMatches = () => _historySortRows(_historyRows,historySort.value,historyQuery.value);
+            const _historyPages = () => Math.max(1,Math.ceil(_historyMatches().length/HISTORY_PAGE_SIZE));
+            const _historyMessage = text => {
+                gridContainer.replaceChildren($el("div",{textContent:text,style:{gridColumn:"1/-1",padding:"24px",textAlign:"center",color:"#e2e8f0"}}));
+            };
+            const showHistoryPage = (page = 1) => {
+                if (!_historyMode || _historyLoading) return;
+                const matches = _historyMatches();
+                const total = Math.max(1,Math.ceil(matches.length/HISTORY_PAGE_SIZE));
+                _historyPage = Math.min(total,Math.max(1,Number(page)||1));
+                // Preserve lookup of selections made on other history pages.
+                currentPosts = _historyRows;
+                const posts = matches.slice((_historyPage-1)*HISTORY_PAGE_SIZE,_historyPage*HISTORY_PAGE_SIZE);
+                gridContainer.querySelectorAll("img").forEach(im => _dbIO.unobserve(im));
+                if (posts.length) {
+                    for (const post of posts) if(post.classified) tagCache[post.id] = post.classified;
+                    renderGrid(posts,false);
+                } else _historyMessage(_historyError || "使用履歴なし");
+                gridContainer.scrollTop = 0;
+                pageStatus.textContent = "履歴 "+_historyPage+" / "+total+" ページ · "+matches.length+"件";
+                prevBtn.disabled = _historyPage <= 1;
+                nextBtn.disabled = lastBtn.disabled = _historyPage >= total;
+                jumpInput.max = String(total);
+                jumpInput.placeholder = "1-"+total;
+                jumpBtn.disabled = false;
+            };
+            historyQuery.oninput = historySort.onchange = () => showHistoryPage(1);
+            function leaveHistoryMode() {
+                _historyMode = false;
+                _historyLoading = false;
+                _historyRows = [];
+                _historyError = "";
+                historyControls.style.display = "none";
+                historyBtn.setAttribute("aria-pressed","false");
+                historyBtn.title = "使用履歴";
+                historyBtn.style.background = "transparent";
+                gridContainer.style.gridTemplateColumns = "repeat(auto-fill, minmax(min(150px, 100%), 1fr))";
+                jumpBtn.disabled = false;
+                _lastArchiveImagePost = null;
+            }
+            const closeUsageHistory = () => {
+                const page = _dbStatePage || 1, query = _dbStateQuery, tail = _dbStateTail;
+                searchInput.value = _dbStateInput;
+                _hotActive = _dbStateHot;
+                Object.assign(hotBtn.style,_hotActive ? _HOT_STYLE : _DEF_STYLE);
+                return doSearch(page,query,false,false,tail,true);
+            };
             const openUsageHistory = async () => {
-                if (historyDialog) { historyDialog.close(); }
-                const d = document.createElement("dialog");
-                historyDialog = d;
-                d.style.cssText = "width:min(1000px,90vw);height:min(800px,88vh);max-width:95vw;max-height:95vh;background:#20232c;color:#eee;border:1px solid #777;border-radius:10px;padding:12px;overflow:hidden;";
-                const box = $el("div", {style:{display:"flex",flexDirection:"column",height:"100%",gap:"8px"}});
-                const bar = $el("div", {style:{display:"flex",gap:"8px",alignItems:"center"}});
-                const title = $el("strong", {textContent:"Danbooru 使用履歴"});
-                const query = $el("input", {placeholder:"タグ・Post ID で検索",style:{flex:"1",padding:"8px"}});
-                const close = $el("button",{textContent:"閉じる",type:"button"});
-                const status = $el("div",{textContent:"読み込み中…"});
-                const gallery = $el("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",alignContent:"start",gap:"8px",overflowY:"auto",flex:"1",minHeight:"0"}});
-                const loadMore = $el("button",{textContent:"さらに表示",type:"button"});
-                loadMore.hidden = true;
-                bar.append(title,query,close);
-                box.append(bar,status,gallery,loadMore);
-                d.append(box);
-                document.body.append(d);
-                close.onclick = () => d.close();
-                d.addEventListener("close", () => { if(historyDialog===d)historyDialog=null; d.remove(); },{once:true});
-                let rows=[], cursor=0;
-                const render = (reset=true) => {
-                    if(reset){gallery.replaceChildren();cursor=0;}
-                    const terms = query.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-                    const matches = rows.filter(p=>terms.every(t=>(String(p.id)+" "+p.tags).toLowerCase().includes(t)));
-                    const page = matches.slice(cursor,cursor+100);
-                    cursor += page.length;
-                    for(const post of page){
-                        const card=$el("div",{style:{position:"relative",cursor:"pointer",border:"2px solid #555",borderRadius:"5px",overflow:"hidden",userSelect:"none"}});
-                        const image=$el("img",{loading:"lazy",draggable:false,src:"/danbooru_anima/history/"+post.id+"/thumb",style:{width:"100%",height:"150px",objectFit:"contain"}});
-                        const detail=$el("div",{textContent:"#"+post.id+" · "+post.use_count+"回"+(post.original_saved?"":" · 原本なし"),style:{padding:"4px",fontSize:"12px"}});
-                        const date=$el("div",{textContent:post.last_used?new Date(post.last_used).toLocaleString():"",style:{padding:"4px",fontSize:"11px"}});
-                        card.title="ダブルクリックで再利用\n"+post.tags;
-                        card.append(image,detail,date);
-                        card.ondblclick=async e=>{
-                            e.preventDefault();e.stopPropagation();
-                            if(_tagFusionEnabled || _multiEnabled){
-                                status.textContent="単一選択モードに戻してから履歴を再利用してください。";
-                                return;
-                            }
-                            // Re-selecting the current post must not toggle it off.
-                            if(Number(selectedPostId)===Number(post.id)){
-                                selectedPostId=null;
-                            }
-                            tagCache[post.id] = post.classified;
-                            await selectPost(post,card);
-                            d.close();
-                            for(const ch of gridContainer.querySelectorAll(".db-img-card")){
-                                if(Number(ch._postId)!==Number(post.id))continue;
-                                ch.style.border="3px solid #f87171";
-                            }
-                        };
-                        gallery.append(card);
+                const gen = ++_searchGen;
+                _historyMode = true;
+                _historyLoading = true;
+                _historyError = "";
+                _historyRows = [];
+                isLoading = false;
+                searchBtn.textContent = "🔍";
+                historyBtn.setAttribute("aria-pressed","true");
+                historyBtn.title = "通常検索へ戻る";
+                historyBtn.style.background = "var(--anima-line)";
+                historyControls.style.display = "flex";
+                historySort.value = "latest";
+                historyQuery.value = "";
+                gridContainer.style.gridTemplateColumns = "repeat(auto-fill, minmax(min(220px, 100%), 1fr))";
+                gridContainer.querySelectorAll("img").forEach(im => _dbIO.unobserve(im));
+                pageStatus.textContent = "使用履歴を取得中…";
+                prevBtn.disabled = nextBtn.disabled = lastBtn.disabled = jumpBtn.disabled = true;
+                _historyMessage("読み込み中…");
+                try {
+                    const response = await fetch("/danbooru_anima/history",{cache:"no-store"});
+                    if (!response.ok) throw Error("HTTP "+response.status);
+                    const data = await response.json();
+                    if (!_historyMode || gen !== _searchGen) return;
+                    if (!Array.isArray(data.items)) throw Error("履歴データが不正");
+                    _historyRows = data.items.filter(p=>Number.isSafeInteger(Number(p?.id)) && Number(p.id)>0)
+                        .map(p=>({...p,id:Number(p.id),_archiveHistory:true}));
+                } catch(e) {
+                    if (!_historyMode || gen !== _searchGen) return;
+                    _historyError = "履歴取得失敗: "+e.message;
+                } finally {
+                    if (_historyMode && gen === _searchGen) {
+                        _historyLoading = false;
+                        showHistoryPage(1);
                     }
-                    status.textContent=matches.length+"件 — ダブルクリックで再利用";
-                    loadMore.hidden=cursor>=matches.length;
-                };
-                query.oninput=()=>render(true);
-                loadMore.onclick=()=>render(false);
-                d.showModal();
-                try{
-                    const r=await fetch("/danbooru_anima/history",{cache:"no-store"});
-                    if(!r.ok)throw Error("HTTP "+r.status);
-                    rows=(await r.json()).items||[];
-                    if(historyDialog===d)render();
-                }catch(e){status.textContent="履歴取得失敗: "+e.message;}
+                }
             };
 
             // ──── 渲染信息栏 ────
@@ -5170,13 +5248,13 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             };
             const buildTagHtml = (c) => {
                 // 大图区：与标签同窗（查看大图功能并入）
-                const _bigUrl = _lastThumbUrl || "";
+                const _bigUrl = _lastThumbUrl || (_lastArchiveImagePost ? _historyImageUrl(_lastArchiveImagePost,"reference") : "");
                 let html = '';
                 if (_bigUrl) {
                     html += '<div style="text-align:center;margin-bottom:10px;">';
                     if (_lastIsVideo) {
                         // 视频/动态图帖：只显示大图（选中输出的是图），看视频请打开原帖
-                        html += '<img id="db-tag-bigimg" src="/danbooru_anima/image_proxy?url=' + encodeURIComponent(_bigUrl) + '" style="max-width:100%;max-height:320px;border-radius:8px;object-fit:contain;cursor:zoom-in;border:1px solid var(--anima-line);" '
+                        html += '<img id="db-tag-bigimg" src="' + animaEscapeHtml(_tagImageSource(_bigUrl)) + '" style="max-width:100%;max-height:320px;border-radius:8px;object-fit:contain;cursor:zoom-in;border:1px solid var(--anima-line);" '
                             + 'onclick="void(0);" title="' + animaTxt("点击放大/还原") + '">'
                             + '<div style="font-size:10px;color:var(--anima-mute);margin-top:4px;">🎬 视频/动态图帖 · 观看完整内容请打开原帖</div>'
                             + '<div style="display:flex;gap:8px;justify-content:center;margin-top:6px;">'
@@ -5184,7 +5262,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             + '<span class="db-tag-big-save" style="padding:3px 12px;border-radius:6px;background:linear-gradient(180deg,var(--anima-accent-range),var(--anima-accent-hi));color:#ffffff;cursor:pointer;font-size:11px;font-weight:bold;">' + animaTxt("⏬ 保存") + '</span>'
                             + '</div>';
                     } else {
-                        html += '<img id="db-tag-bigimg" src="/danbooru_anima/image_proxy?url=' + encodeURIComponent(_bigUrl) + '" style="max-width:100%;max-height:320px;border-radius:8px;object-fit:contain;cursor:zoom-in;border:1px solid var(--anima-line);" '
+                        html += '<img id="db-tag-bigimg" src="' + animaEscapeHtml(_tagImageSource(_bigUrl)) + '" style="max-width:100%;max-height:320px;border-radius:8px;object-fit:contain;cursor:zoom-in;border:1px solid var(--anima-line);" '
                             + 'onclick="void(0);" title="' + animaTxt("点击放大/还原") + '">'
                             + '<div style="display:flex;gap:8px;justify-content:center;margin-top:6px;">'
                             + '<span class="db-tag-big-orig" style="padding:3px 12px;border-radius:6px;background:linear-gradient(165deg,var(--anima-well) 0%,var(--anima-bg-deep) 72%);color:var(--anima-accent-soft);cursor:pointer;font-size:11px;border:1px solid var(--anima-line);">' + animaTxt("📥 查看原图") + '</span>'
@@ -5225,6 +5303,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
 
 
             const goToLastPage = () => {
+                if (_historyMode) return showHistoryPage(_historyPages());
                 const tp = _totalPages || 0;
                 if (tp <= 1) return;
                 const isScore = String(_sortOrder || "").indexOf("score") === 0;
@@ -5235,13 +5314,14 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             const goToPage = (p) => {
                 p = parseInt(p, 10);
                 if (!(p > 0)) return;
+                if (_historyMode) return showHistoryPage(p);
                 if (_totalPages > 0 && p >= _totalPages) { goToLastPage(); return; }
                 doSearch(p);
             };
             jumpBtn.onclick = () => { const p = parseInt(jumpInput.value, 10); if (p > 0) { jumpInput.value = ""; goToPage(p); } };
             lastBtn.onclick = () => goToLastPage();
-            prevBtn.onclick = () => { if (_onTail) { doSearch(1); return; } doSearch(currentPage - 1); };
-            nextBtn.onclick = () => doSearch(currentPage + 1);
+            prevBtn.onclick = () => { if (_historyMode) return showHistoryPage(_historyPage - 1); if (_onTail) { doSearch(1); return; } doSearch(currentPage - 1); };
+            nextBtn.onclick = () => _historyMode ? showHistoryPage(_historyPage + 1) : doSearch(currentPage + 1);
 
             // ──── 注册 DOM Widget ────
             this.addDOMWidget("danbooru_browser_ui", "div", container, { onDraw: () => {} });
@@ -5249,14 +5329,22 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             // 右侧「参数/信息」栏打开时，ComfyUI 会按 DOM 实测宽度回写节点。
             // 这个大界面没有下限，宽度会被收成两百多像素并记住，图库就只剩一两列。
             var _dbGoodW = 800;
+            function _dbReflowCard(card) {
+                const im = card.querySelector("img");
+                if (!im || !(im.clientHeight > 0)) return;
+                const meta = card.querySelector(".db-history-meta");
+                const mh = meta ? (meta.offsetHeight || 42) : 0;
+                if (meta) {
+                    const actions = card.querySelector(".db-act-row");
+                    if (actions) actions.style.bottom = mh + "px";
+                }
+                const span = Math.max(1, Math.ceil((im.clientHeight + mh + 6) / 16));
+                if (card.style.gridRowEnd !== "span " + span) card.style.gridRowEnd = "span " + span;
+            }
             function _dbReflowSpans() {
                 try {
                     gridContainer.querySelectorAll(".db-img-card").forEach(function(_cd) {
-                        var _im = _cd.querySelector("img");
-                        if (_im && _im.clientHeight > 0) {
-                            var _sp = Math.max(1, Math.ceil((_im.clientHeight + 6) / 16));
-                            if (_cd.style.gridRowEnd !== "span " + _sp) _cd.style.gridRowEnd = "span " + _sp;
-                        }
+                        _dbReflowCard(_cd);
                     });
                 } catch (e) {}
             }
@@ -5311,7 +5399,8 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             const _dbPreviousRemoved = node.onRemoved;
             node.onRemoved = function () {
                 _dbCloseImagePreview();
-                historyDialog?.close();
+                ++_searchGen;
+                _historyMode = false;
                 _dbRO?.disconnect();
                 _dbStopPoll();
                 clearInterval(node._dbAdexTimer);
