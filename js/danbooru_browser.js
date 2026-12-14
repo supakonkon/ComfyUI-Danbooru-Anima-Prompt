@@ -4919,7 +4919,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 }
 
                 // ── 单选模式 ──
-                if (selectedPostId === post.id) {
+                if (selectedPostId != null && Number(selectedPostId) === Number(post.id)) {
                     // 已选中 → 取消选择
                     selectedPostId = null;
                     const payload = JSON.stringify({ post_id: null, image_connected: imageConnected(), deselected: true });
@@ -5160,7 +5160,10 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             };
             let _dbRO = null;
             if (window.ResizeObserver) {
-                _dbRO = new ResizeObserver(function() { _dbGuardWidth(); });
+                _dbRO = new ResizeObserver(function() {
+                    if (_dbExpanded) _dbResizeGallery();
+                    else _dbGuardWidth();
+                });
                 _dbRO.observe(container);
             }
             const _dbPreviousRemoved = node.onRemoved;

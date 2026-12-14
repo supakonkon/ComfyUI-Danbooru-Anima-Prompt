@@ -42,6 +42,37 @@ function controllerFor(node, binding) {
     if (slot < 0 || ctrl.getInputNode?.(slot)?.id !== node.id) fail("Carrier connection changed: " + binding.role);
     return ctrl;
 }
+// Preflight only facts already available in the active source widgets.
+// The backend's final prompt remains authoritative for routing.
+function inputNode(node, name) {
+    const slot = node?.inputs?.findIndex(p => p.name === name);
+    return slot >= 0 ? node.getInputNode?.(slot) : null;
+}
+function singlePost(browser) {
+    try {
+        const data = JSON.parse(widget(browser, "selection_data")?.value || "{}");
+        return data.post_id ? data : Array.isArray(data.selections) && data.selections.length === 1 ? data.selections[0] : null;
+    } catch (_) { return null; }
+}
+function knownCount(ctrl) {
+    const source = inputNode(ctrl, "prompt");
+    if (source?.type !== "ComfySwitchNode") return null;
+    const browserMode = widget(source, "switch")?.value;
+    if (typeof browserMode !== "boolean") return null;
+    const branch = inputNode(source, browserMode ? "on_true" : "on_false");
+    let count = "";
+    if (!browserMode && branch?.type === "AnimaRandomPrompt") {
+        try { count = JSON.parse(widget(branch, "last_roll_json")?.value || "{}").display_count || ""; } catch (_) {}
+        count ||= widget(branch, "count_tags")?.value || "";
+    } else if (browserMode && branch?.type === "AnimaPromptConverter") {
+        const db = inputNode(branch, "count_tags");
+        const post = db?.type === "DanbooruBrowser" && singlePost(db);
+        count = post?.tags || "";
+    }
+    const girls = String(count).toLowerCase().replace(/_/g," ").match(/\b(\d+)\s*girls?\b/g) || [];
+    const n = Math.max(0, ...girls.map(x => Number.parseInt(x, 10)));
+    return n === 1 || n === 2 ? n : null;
+}
 function resolveFilename(node, useFallback = true) {
     const binding = node.properties?.[CARRIER];
     if (!binding) return filename(widget(node, "image")?.value, node.title);
@@ -55,6 +86,10 @@ function resolveFilename(node, useFallback = true) {
     const role = binding.role;
     if (role === "s1" || role === "s2") {
         const name = selected(ctrl, "choice", STYLES);
+        if (name === STYLES[1] && Number(widget(ctrl, "style_strength")?.value) > 0) {
+            const db = inputNode(ctrl, "danbooru");
+            if (db?.type === "DanbooruBrowser" && !singlePost(db)) fail("Danbooru Direct: select exactly one image");
+        }
         if (name === STYLES[0] || name === STYLES[1] || Number(widget(ctrl, "style_strength")?.value) <= 0) return fallback();
         const file = ref(ctrl, name, role === "s1" ? "image1" : "image2");
         return role === "s1" ? filename(file, name + " reference 1") : file || fallback();
@@ -62,6 +97,9 @@ function resolveFilename(node, useFallback = true) {
     const name = selected(ctrl, role === "b1" ? "chara_b" : "chara_a", CHARS);
     if (name === "Wild") return filename(widget(node, "image")?.value, node.title);
     const file = ref(ctrl, name, role === "a2" ? "image2" : "image1");
+    if (!file && ((role === "a2" && knownCount(ctrl) === 1) || (role === "b1" && knownCount(ctrl) === 2))) {
+        fail(name + ": configure " + (role === "a2" ? "reference 2" : "reference 1"));
+    }
     // Optional secondary carriers use the already selected primary file if
     // unconfigured. The backend rejects a missing profile field if that role
     // is actually needed. An unused slot is never used as a reference.
@@ -177,6 +215,16 @@ app.registerExtension({
         nodeType.prototype.onNodeCreated = function () {
             const result = prev?.apply(this, arguments);
             const n = this;
+            const raw = widget(n, "profiles_json");
+            if (raw) {
+                raw.computeSize = () => [0, -4];
+                raw.draw = () => {};
+                raw.hidden = true;
+                raw.serialize = true;
+                raw.options ||= {};
+                raw.options.hidden = true;
+                if (raw.element) raw.element.style.display = "none";
+            }
             const button = n.addWidget("button", "Configure presets", null, () => editProfiles(n).catch(e => alert(e.message)), { serialize: false });
             button.serialize = false;
             button.options.serialize = false;
