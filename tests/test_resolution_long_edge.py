@@ -17,5 +17,19 @@ class ResolutionTest(unittest.TestCase):
         for label, (w,h) in node.RESOLUTIONS.items():
             self.assertEqual(node.get_resolution(resolution=label),(w,h,max(w,h)))
 
+    def test_japanese_schema_and_old_presets(self):
+        cls = mod.AnimaResolutionSelector
+        spec = cls.INPUT_TYPES()["required"]
+        self.assertEqual(spec["使用自定义分辨率"][1]["label_on"], "カスタム")
+        self.assertEqual(spec["使用自定义分辨率"][1]["label_off"], "プリセット")
+        self.assertEqual(cls.RETURN_NAMES[2], "長辺")
+        for option in spec["分辨率"][0]:
+            self.assertNotIn("横屏", option)
+            self.assertNotIn("竖屏", option)
+        for old, expected in (("1344x896 (3:2) (横屏)",(1344,896,1344)),("1024x1024 (1:1) (方形)",(1024,1024,1024))):
+            self.assertTrue(cls.VALIDATE_INPUTS(old))
+            self.assertEqual(cls().get_resolution(resolution=old),expected)
+            self.assertEqual(cls.normalize_preset(cls.normalize_preset(old)),cls.normalize_preset(old))
+
 if __name__ == "__main__":
     unittest.main()
