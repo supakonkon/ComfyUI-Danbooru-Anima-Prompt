@@ -938,9 +938,10 @@ app.registerExtension({
                     hour12:false, timeZone:"Asia/Tokyo"
                 }) : "不明";
             };
+            const _removedSelectedPosts = new Map();
             const postById = (id) => {
                 const n = Number(id);
-                return currentPosts.find(p => Number(p.id) === n) || null;
+                return currentPosts.find(p => Number(p.id) === n) || _removedSelectedPosts.get(n) || null;
             };
             const postSnap = (post) => {
                 if (!post) return { post_id: null };
@@ -5290,11 +5291,11 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     });
                     const data=await response.json();
                     if(!response.ok || data.success!==true)throw Error(data.error || "HTTP "+response.status);
+                    if(active)_removedSelectedPosts.set(Number(post.id),post);
                     if(_historyMode){
                         // Keep the current selection payload and cached post lookup intact.
                         _historyRows=_historyRows.filter(p=>Number(p.id)!==Number(post.id));
                         showHistoryPage(_historyPage,true);
-                        if(active && !currentPosts.some(p=>Number(p.id)===Number(post.id)))currentPosts=[...currentPosts,post];
                     }
                 }catch(e){
                     if(_historyMode)pageInfo.textContent="履歴削除失敗: "+e.message;
