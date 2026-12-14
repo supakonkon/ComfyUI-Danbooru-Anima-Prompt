@@ -3330,7 +3330,13 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 style: { padding: "10px 12px", borderRadius: "6px", border: "none", background: "transparent", color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "18px" }
             });
             bmBtn.onclick = function() { if (window.animaBm) window.animaBm.show("danbooru", _openDbBookmark); };
-            searchBar.append(searchInput, acList, searchBtn, refreshBtn, hotBtn, semBtn, bmBtn, favBtn, ratingBar);
+            const historyBtn = $el("button", {
+                textContent: "🕘", title: "使用履歴",
+                style: { padding: "10px 12px", border: "none", background: "transparent",
+                    color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "18px" }
+            });
+            historyBtn.onclick = () => openUsageHistory();
+            searchBar.append(searchInput, acList, searchBtn, refreshBtn, hotBtn, semBtn, bmBtn, favBtn, historyBtn, ratingBar);
             // 排序栏插入到搜索栏下方
             // 等 DOM 挂载后插入排序栏
             setTimeout(function(){if(searchBar.parentNode)searchBar.parentNode.insertBefore(sortBar, searchBar.nextSibling);}, 100);
@@ -5078,6 +5084,75 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 }
             };
 
+            // Separate, scrollable archive view; normal search state stays intact.
+            let historyDialog = null;
+            const openUsageHistory = async () => {
+                if (historyDialog) { historyDialog.close(); }
+                const d = document.createElement("dialog");
+                historyDialog = d;
+                d.style.cssText = "width:min(1000px,90vw);height:min(800px,88vh);max-width:95vw;max-height:95vh;background:#20232c;color:#eee;border:1px solid #777;border-radius:10px;padding:12px;overflow:hidden;";
+                const box = $el("div", {style:{display:"flex",flexDirection:"column",height:"100%",gap:"8px"}});
+                const bar = $el("div", {style:{display:"flex",gap:"8px",alignItems:"center"}});
+                const title = $el("strong", {textContent:"Danbooru 使用履歴"});
+                const query = $el("input", {placeholder:"タグ・Post ID で検索",style:{flex:"1",padding:"8px"}});
+                const close = $el("button",{textContent:"閉じる",type:"button"});
+                const status = $el("div",{textContent:"読み込み中…"});
+                const gallery = $el("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",alignContent:"start",gap:"8px",overflowY:"auto",flex:"1",minHeight:"0"}});
+                const loadMore = $el("button",{textContent:"さらに表示",type:"button"});
+                loadMore.hidden = true;
+                bar.append(title,query,close);
+                box.append(bar,status,gallery,loadMore);
+                d.append(box);
+                document.body.append(d);
+                close.onclick = () => d.close();
+                d.addEventListener("close", () => { if(historyDialog===d)historyDialog=null; d.remove(); },{once:true});
+                let rows=[], cursor=0;
+                const render = (reset=true) => {
+                    if(reset){gallery.replaceChildren();cursor=0;}
+                    const terms = query.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+                    const matches = rows.filter(p=>terms.every(t=>(String(p.id)+" "+p.tags).toLowerCase().includes(t)));
+                    const page = matches.slice(cursor,cursor+100);
+                    cursor += page.length;
+                    for(const post of page){
+                        const card=$el("div",{style:{position:"relative",cursor:"pointer",border:"2px solid #555",borderRadius:"5px",overflow:"hidden",userSelect:"none"}});
+                        const image=$el("img",{loading:"lazy",draggable:false,src:"/danbooru_anima/history/"+post.id+"/thumb",style:{width:"100%",height:"150px",objectFit:"contain"}});
+                        const detail=$el("div",{textContent:"#"+post.id+" · "+post.use_count+"回",style:{padding:"4px",fontSize:"12px"}});
+                        const date=$el("div",{textContent:post.last_used?new Date(post.last_used).toLocaleString():"",style:{padding:"4px",fontSize:"11px"}});
+                        card.title="ダブルクリックで再利用\n"+post.tags;
+                        card.append(image,detail,date);
+                        card.ondblclick=async e=>{
+                            e.preventDefault();e.stopPropagation();
+                            if(_tagFusionEnabled || _multiEnabled){
+                                status.textContent="単一選択モードに戻してから履歴を再利用してください。";
+                                return;
+                            }
+                            // Re-selecting the current post must not toggle it off.
+                            if(Number(selectedPostId)===Number(post.id)){
+                                selectedPostId=null;
+                            }
+                            await selectPost(post,card);
+                            d.close();
+                            for(const ch of gridContainer.querySelectorAll(".db-img-card")){
+                                if(Number(ch._postId)!==Number(post.id))continue;
+                                ch.style.border="3px solid #f87171";
+                            }
+                        };
+                        gallery.append(card);
+                    }
+                    status.textContent=matches.length+"件 — ダブルクリックで再利用";
+                    loadMore.hidden=cursor>=matches.length;
+                };
+                query.oninput=()=>render(true);
+                loadMore.onclick=()=>render(false);
+                d.showModal();
+                try{
+                    const r=await fetch("/danbooru_anima/history",{cache:"no-store"});
+                    if(!r.ok)throw Error("HTTP "+r.status);
+                    rows=(await r.json()).items||[];
+                    if(historyDialog===d)render();
+                }catch(e){status.textContent="履歴取得失敗: "+e.message;}
+            };
+
             // ──── 渲染信息栏 ────
             let tagTranslations = {}; let tagTranslationCache = {};
             // ── 语言检测 ──
@@ -5235,6 +5310,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             const _dbPreviousRemoved = node.onRemoved;
             node.onRemoved = function () {
                 _dbCloseImagePreview();
+                historyDialog?.close();
                 _dbRO?.disconnect();
                 _dbStopPoll();
                 clearInterval(node._dbAdexTimer);

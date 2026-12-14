@@ -46,6 +46,7 @@ from .tag_utils import (
     _request, count_posts, fuzzy_norm_tag, collect_prefix_and_rank, rank_cn_hits,
 )
 from .config import load_settings, save_settings
+from . import danbooru_history as history
 from .cloud_translate import cloud_translate, load_user_translations, save_user_translation, clear_cloud_cache
 
 import threading
@@ -1013,6 +1014,7 @@ def register_routes():
         return
     _routes_registered = True
     """注册所有 API 路由"""
+    history.register_routes(PromptServer.instance.routes)
 
     @PromptServer.instance.routes.get("/danbooru_anima/cf_status")
     async def cf_status(request):
@@ -2325,9 +2327,15 @@ class DanbooruBrowser:
                     and not _CENSORSHIP_WORDS.intersection(normalized.split("_")))
         return {k: [t for t in v if keep(t)] for k, v in groups.items()}
 
-    def _get_post_tags(self, post_id, blacklist_set, original_resolution=False, skip_image=False, post_hint=None):
+    prepare_history = staticmethod(history.prepare_prompt)
+    record_history = staticmethod(history.record)
+
+    def _get_post_tags(self, post_id, blacklist_set, original_resolution=False, skip_image=False, post_hint=None, archived=None):
         """获取单张 post 的图片 tensor + 分类标签组"""
         post_id = _norm_pid(post_id)
+        if archived is not None:
+            image, groups = history.archived_result(post_id, archived, skip_image)
+            return (self._placeholder_image() if skip_image else image), self._filter_groups(groups, blacklist_set)
         if isinstance(post_hint, dict):
             mapped = _post_from_selection(post_hint, post_id)
             if mapped:
@@ -2385,6 +2393,7 @@ class DanbooruBrowser:
 
         # IMAGE 端口没接线 → 跳过图片下载，仅输出 tag
         _skip_img = not data.get("image_connected", True)
+        archive = data.get("_archive") or {}
 
         # 从 node_settings 解析 original_resolution
         try:
@@ -2419,7 +2428,7 @@ class DanbooruBrowser:
                 pids = fusion_data.get(fallback_key, [])
                 if pids:
                     for pid in pids:
-                        img, _ = self._get_post_tags(pid, blacklist_set, original_resolution=_or, skip_image=_skip_img)
+                        img, _ = self._get_post_tags(pid, blacklist_set, original_resolution=_or, skip_image=_skip_img, archived=archive.get(str(pid)))
                         if img is not None:
                             img_out = [img]
                             break
@@ -2433,7 +2442,7 @@ class DanbooruBrowser:
                 if not pids:
                     continue
                 for pid in pids:
-                    img, groups = self._get_post_tags(pid, blacklist_set, original_resolution=_or, skip_image=_skip_img)
+                    img, groups = self._get_post_tags(pid, blacklist_set, original_resolution=_or, skip_image=_skip_img, archived=archive.get(str(pid)))
                     if groups is None:
                         continue
                     general_tags = groups.get("general", [])
@@ -2483,7 +2492,7 @@ class DanbooruBrowser:
                 pid = sel.get("post_id")
                 if not pid:
                     continue
-                img, groups = self._get_post_tags(pid, blacklist_set, original_resolution=_or, skip_image=_skip_img, post_hint=sel)
+                img, groups = self._get_post_tags(pid, blacklist_set, original_resolution=_or, skip_image=_skip_img, post_hint=sel, archived=archive.get(str(pid)))
                 if groups is None:
                     continue
                 all_imgs.append(img)
@@ -2519,7 +2528,7 @@ class DanbooruBrowser:
         post_id = data.get("post_id") if isinstance(data, dict) else None
         if not post_id:
             return ([self._placeholder_image()], "", "", "", "", "", "", "", "")
-        img, groups = self._get_post_tags(post_id, blacklist_set, original_resolution=_or, skip_image=_skip_img, post_hint=data)
+        img, groups = self._get_post_tags(post_id, blacklist_set, original_resolution=_or, skip_image=_skip_img, post_hint=data, archived=archive.get(str(post_id)))
         if groups is None:
             return ([self._placeholder_image()], "", "", "", "", "", "", "", "")
         return ([img],
