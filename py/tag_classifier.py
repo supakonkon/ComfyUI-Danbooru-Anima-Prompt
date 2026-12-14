@@ -156,11 +156,18 @@ def _load_pattern_rules():
         return {}
 
 
+def _load_default_mappings():
+    fp = os.path.join(_my_dir(), "default_tag_mappings.json")
+    with open(fp, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def classify_general(tags):
     tag_to_groups, _group_to_tags, group_bucket = _load_tag_groups()
     bucket_of = _bucket_map(group_bucket)
     user_map = _load_user_mappings()
     pattern_rules = _load_pattern_rules()
+    default_map = _load_default_mappings()
     result = {k: [] for k in ALL_SUB_KEYS}
     uncategorized = []
     for tag in tags:
@@ -183,7 +190,7 @@ def classify_general(tags):
                     break
         if matched:
             continue
-        picked = _pick_bucket(tag_to_groups.get(tag, []), bucket_of)
+        picked = default_map.get(tag) or _pick_bucket(tag_to_groups.get(tag, []), bucket_of)
         if picked:
             result[picked].append(tag)
             continue

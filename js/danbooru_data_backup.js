@@ -92,18 +92,11 @@ app.registerExtension({
         var timer = setInterval(function() {
             tries++;
             var seen = dressAll();
-            if ((seen.viewer && seen.settings) || tries > 40) clearInterval(timer);
+            if (seen.settings || tries > 40) clearInterval(timer);
         }, 400);
     },
 
     actionBarButtons: [
-        {
-            get label() { return animaTxt("输出提示词查看器"); },
-            get tooltip() { return animaTxt("输出提示词查看器"); },
-            onClick: function() {
-                window.animaOpenViewer(window.animaAsset("output_prompt_viewer.html") + "?v=225");
-            }
-        },
         {
             get label() { return animaTxt("总设置"); },
             get tooltip() { return animaTxt("Anima 总设置：备份/导入、翻译 API、D站凭据、G站凭据、颜色主题、弹窗背景、模糊特效"); },

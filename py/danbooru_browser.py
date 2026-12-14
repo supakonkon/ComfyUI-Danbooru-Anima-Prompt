@@ -2256,11 +2256,9 @@ def _get_blacklist_set():
     """从设置中读取黑名单标签，返回 set"""
     try:
         raw = load_settings().get("blacklist_tags", "") or ""
-        if not raw:
-            return set()
-        return set(t.strip().lower() for t in raw.replace(",", " ").split() if t.strip())
+        return {"censored"} | {t.strip().lower() for t in raw.replace(",", " ").split() if t.strip()}
     except Exception:
-        return set()
+        return {"censored"}
 
 class DanbooruBrowser:
     """

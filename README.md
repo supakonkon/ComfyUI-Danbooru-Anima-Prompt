@@ -52,3 +52,10 @@ GNU GPL v3.0。原著者: [Zove-try](https://github.com/Zove-try/ComfyUI-Danboor
 ComfyUIを日本語に設定すると、操作画面・設定・説明を日本語で表示します。Danbooru BrowserやRandom Promptなど、英語のまま認識しやすい名前は維持し、タグ分類・プロンプト結合・テキスト連結など、日本語の方が機能を直感的に理解できる名称は日本語にしています。Artist Pickerは「Artist選択」、説明では「絵師」と表記します。レーティングのExplicitは「NSFW (Explicit)」と表示し、検索上の区分は変更しません。
 
 生成用タグ、プロンプト、内部キー、保存される選択値は変更しません。補助画面には未翻訳箇所があります。タグ辞書自体の日本語検索は対象外です。
+
+## SPC 1.0.1+spc.1
+
+- 衣装の状態・動作：既存分類を補正（94件）。ユーザー定義の分類・パターンを優先します。
+- Danbooruの出力タグから `censored` を除外します。既存のブラックリストも維持します。
+- 出力プロンプトビューアーの残存ボタンとHTMLを無効化しました。
+- [分類変更一覧](docs/tag-classification-changes-spc.1.csv)
