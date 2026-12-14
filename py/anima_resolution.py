@@ -61,7 +61,7 @@ class AnimaResolutionSelector:
 
     @staticmethod
     def normalize_preset(value):
-        return str(value).replace("横屏", "横長").replace("竖屏", "縦長").replace("方形", "正方形") if "正方形" not in str(value) else str(value)
+        return str(value).replace("横屏", "横長").replace("竖屏", "縦長").replace("(方形)", "(正方形)")
 
     @classmethod
     def VALIDATE_INPUTS(cls, 分辨率):

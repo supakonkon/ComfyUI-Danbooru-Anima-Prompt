@@ -3534,7 +3534,7 @@ import { JA_TAG_LABELS } from "./tag_labels_ja.js";
             if (src === "开启自定义") return "カスタム";
             if (src === "关闭自定义") return "プリセット";
             if (src === "long_edge") return "長辺";
-            if (/^\d+x\d+\s/.test(src)) return src.replace(/横屏/g, "横長").replace(/竖屏/g, "縦長").replace(/方形/g, "正方形");
+            if (/^\d+x\d+\s/.test(src)) return src.replace(/横屏/g, "横長").replace(/竖屏/g, "縦長").replace(/\(方形\)/g, "(正方形)");
             return animaTxt(ANIMA_COMBO_ZH[src] || src);
         }
         if (ANIMA_COMBO_EN[src]) return ANIMA_COMBO_EN[src];
