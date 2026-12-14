@@ -950,10 +950,61 @@ app.registerExtension({
             const fusionWidget = node.widgets?.find(w => w.name === "_tag_fusion");
             if (fusionWidget) { fusionWidget.computeSize = () => [0, 0]; fusionWidget.serialize = true; try { fusionWidget.hidden = true; } catch(e){} }
 
-            // ── 初始自动搜索（重启后页面不空白；延迟等 widget 恢复 + DOM 就绪） ──
-            setTimeout(() => {
-                try { if (typeof doSearch === "function" && searchInput && !searchInput.value) doSearch(1); } catch(e) {}
-            }, 500);
+            // Browser search state is frontend-only; leave workflow rating/settings serialization intact.
+            let _dbReady = false;
+            let _dbStateQuery = "";
+            let _dbStateInput = "";
+            let _dbStatePage = 1;
+            let _dbStateHot = false;
+            let _dbStateTail = false;
+            const _dbStateKey = () => {
+                const workflow = app.extensionManager?.workflow?.activeWorkflow;
+                const path = workflow?.path || workflow?.filename || "";
+                return "anima_db_search_v1:" + encodeURIComponent(String(path)) + ":" + node.id;
+            };
+            const _dbReadState = () => {
+                try {
+                    const x = JSON.parse(localStorage.getItem(_dbStateKey()) || "null");
+                    return x && typeof x.query === "string" && Number.isInteger(x.page) && x.page >= 1 ? x : null;
+                } catch (_) { return null; }
+            };
+            const _dbSaveState = () => {
+                if (!_dbReady) return;
+                try {
+                    const state = {
+                        query: _dbStateQuery, input: _dbStateInput,
+                        page: _dbStatePage, hot: _dbStateHot, tail: _dbStateTail
+                    };
+                    // Single selection is the supported restoration target. Do not overwrite
+                    // the workflow's multi-select/fusion widgets with a single-selection snapshot.
+                    if (!_multiEnabled && !_tagFusionEnabled && selWidget) {
+                        state.selection = JSON.parse(selWidget.value || "{}");
+                    }
+                    localStorage.setItem(_dbStateKey(), JSON.stringify(state));
+                } catch (_) {}
+            };
+            const _dbRestoreSelection = (selection) => {
+                if (_multiEnabled || _tagFusionEnabled || !selWidget) return;
+                if (selection && typeof selection === "object") {
+                    const item = selection.post_id != null ? selection :
+                        (Array.isArray(selection.selections) && selection.selections.length === 1 ? selection.selections[0] : null);
+                    if (item && Number(item.post_id) > 0) {
+                        selectedPostId = Number(item.post_id);
+                        selWidget.value = JSON.stringify(Object.assign({}, selection, { image_connected: imageConnected() }));
+                    } else if (!selection.selections && !selection.deselected && selection.post_id == null) {
+                        selWidget.value = "{}";
+                        selectedPostId = null;
+                    } else if (selection.deselected) {
+                        selWidget.value = JSON.stringify(Object.assign({}, selection, { image_connected: imageConnected() }));
+                        selectedPostId = null;
+                    }
+                }
+            };
+            const _dbShowSelection = () => {
+                if (!_multiEnabled && !_tagFusionEnabled && selectedPostId != null) {
+                    pageInfo.textContent = "✓ #" + selectedPostId;
+                }
+            };
 
             // ── 远程搜索通道（AnimaDex 一键发送，全局变量队列，不依赖端口） ──
             node._dbAdexTimer = setInterval(() => {
@@ -1421,6 +1472,7 @@ dialog.onmouseup = () => {
                             renderGrid([post]);
                             if (selWidget) selWidget.value = JSON.stringify({ selections: [postSnap(post)], merge: _multiMerge, image_connected: imageConnected() });
                             node.isChanged = true;
+                            _dbSaveState();
                             if (d.classified) tagCache[post.id] = d.classified;
                             if (d.translations) {
                                 Object.assign(_globalTagTranslations, d.translations);
@@ -3276,7 +3328,13 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 style: { padding: "10px 12px", borderRadius: "6px", border: "none", background: "transparent", color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "18px" }
             });
             bmBtn.onclick = function() { if (window.animaBm) window.animaBm.show("danbooru", _openDbBookmark); };
-            searchBar.append(searchInput, acList, searchBtn, refreshBtn, hotBtn, semBtn, bmBtn, favBtn, ratingBar);
+            const expandBtn = $el("button", {
+                textContent: "⛶", title: "拡大 / Restore", style: {
+                    padding: "10px 12px", borderRadius: "6px", border: "none",
+                    background: "transparent", color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "18px"
+                }
+            });
+            searchBar.append(searchInput, acList, searchBtn, refreshBtn, hotBtn, semBtn, bmBtn, favBtn, expandBtn, ratingBar);
             // 排序栏插入到搜索栏下方
             // 等 DOM 挂载后插入排序栏
             setTimeout(function(){if(searchBar.parentNode)searchBar.parentNode.insertBefore(sortBar, searchBar.nextSibling);}, 100);
@@ -3311,6 +3369,11 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     });
                     if (_first && _first.dataset.galleryPage) {
                         _setPageStatus(_first.dataset.galleryPage);
+                        const visible = Number(_first.dataset.galleryPage);
+                        if (Number.isInteger(visible) && visible > 0 && visible !== _dbStatePage) {
+                            _dbStatePage = visible;
+                            _dbSaveState();
+                        }
                     }
                 } catch(e) {}
             };
@@ -4026,6 +4089,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 _multiSelections.clear();
                 selectedPostId = null;  // 清单选状态（真实变量名）
                 if (selWidget) selWidget.value = "{}";
+                _dbSaveState();
                 document.querySelectorAll(".db-multi-cb").forEach(cb => { cb.textContent = "☐"; });
                 document.querySelectorAll(".db-sel-overlay").forEach(o => { o.style.display = "none"; });
                 // 清融合模式标号（1/2/3 序号角标）
@@ -4232,6 +4296,15 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         lastBtn.disabled = !_totalPages || currentPage >= _totalPages;
                         console.log("[D站浏览器]", "page=" + currentPage, "API返回=" + _originalCount, "过滤后=" + data.posts.length, "next禁用=" + nextBtn.disabled, "排除标签=" + (_excludeImgTags || "(无)"));
                         _setPageStatus(currentPage);
+                        if (!append) {
+                            _dbStateQuery = query;
+                            _dbStateInput = searchInput.value;
+                            _dbStatePage = currentPage;
+                            _dbStateHot = _hotActive;
+                            _dbStateTail = !!tail;
+                            _dbSaveState();
+                        }
+                        _dbShowSelection();
                         if (_bookmarkMark) { pageStatus.textContent = animaTxt("书签"); _bookmarkMark = false; }
                         setTimeout(_updatePageIndicator, 60);
                     } else {
@@ -4626,6 +4699,13 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             card.appendChild(_ov2);
                         }
                     }
+                    // Restore the single-selected card visually without re-triggering selection.
+                    if (!_multiEnabled && !_tagFusionEnabled && selectedPostId != null && Number(post.id) === Number(selectedPostId)) {
+                        card.style.border = "3px solid #f87171";
+                        card.appendChild($el("div", { className: "db-sel-overlay", style: {
+                            position: "absolute", inset: 0, background: "rgba(248,113,113,0.15)", pointerEvents: "none", borderRadius: "3px"
+                        } }));
+                    }
                     // 如果图片已在多选列表，应用选中样式
                     if (_isMultiSel) {
                         card.style.border = _queueEach ? "3px solid #fbbf24" : "2px solid var(--anima-accent-soft)";
@@ -4845,6 +4925,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     const payload = JSON.stringify({ post_id: null, image_connected: imageConnected(), deselected: true });
                     if (selWidget) selWidget.value = payload;
                     node.isChanged = true;
+                    _dbSaveState();
                     card.style.border = "2px solid transparent";
                     const ov = card.querySelector(".db-sel-overlay");
                     if (ov) ov.style.display = "none";
@@ -4855,6 +4936,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 const payload = JSON.stringify(Object.assign(postSnap(post), { image_connected: imageConnected() }));
                 if (selWidget) selWidget.value = payload;
                 node.isChanged = true;
+                _dbSaveState();
 
                 for (const ch of gridContainer.children) {
                     ch.style.border = "2px solid transparent";
@@ -4985,7 +5067,38 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             nextBtn.onclick = () => doSearch(currentPage + 1);
 
             // ──── 注册 DOM Widget ────
-            this.addDOMWidget("danbooru_browser_ui", "div", container, { onDraw: () => {} });
+            // Keep the registered DOM widget mounted while temporarily enlarging its contents.
+            const widgetHost = $el("div", { style: { width: "100%", height: "100%", minHeight: "0", display: "flex" } });
+            widgetHost.appendChild(container);
+            this.addDOMWidget("danbooru_browser_ui", "div", widgetHost, { onDraw: () => {} });
+            let _dbExpanded = null;
+            const _dbResizeGallery = () => requestAnimationFrame(() => {
+                _dbReflowSpans();
+                requestAnimationFrame(_dbReflowSpans);
+            });
+            const _dbCloseExpanded = () => {
+                if (!_dbExpanded) return;
+                widgetHost.appendChild(container);
+                _dbExpanded.remove();
+                _dbExpanded = null;
+                expandBtn.textContent = "⛶";
+                expandBtn.title = "拡大";
+                _dbResizeGallery();
+            };
+            expandBtn.onclick = () => {
+                if (_dbExpanded) { _dbCloseExpanded(); return; }
+                _dbExpanded = $el("div", { style: {
+                    position: "fixed", inset: "12px", zIndex: 9000, display: "flex",
+                    background: "var(--anima-bg-deep, #181820)", border: "1px solid var(--anima-line)",
+                    borderRadius: "8px", boxShadow: "0 0 0 12px rgba(0,0,0,.7)", overflow: "hidden"
+                } });
+                document.body.appendChild(_dbExpanded);
+                _dbExpanded.appendChild(container);
+                if (typeof window.applyAnimaPopupSkin === "function") window.applyAnimaPopupSkin(_dbExpanded);
+                expandBtn.textContent = "↙";
+                expandBtn.title = "元のサイズに戻す";
+                _dbResizeGallery();
+            };
 
             // 右侧「参数/信息」栏打开时，ComfyUI 会按 DOM 实测宽度回写节点。
             // 这个大界面没有下限，宽度会被收成两百多像素并记住，图库就只剩一两列。
@@ -5023,6 +5136,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 try { node.setDirtyCanvas(true, true); } catch (e) {}
             }
             function _dbGuardWidth() {
+                if (_dbExpanded) return;
                 var host0 = container.closest("[data-node-id]");
                 if (host0 && host0.getAttribute("data-collapsed") != null) return;
                 var w = _dbReadWidth();
@@ -5044,10 +5158,21 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 }
                 if (typeof _dbPrevResize === "function") return _dbPrevResize.apply(this, arguments);
             };
+            let _dbRO = null;
             if (window.ResizeObserver) {
-                var _dbRO = new ResizeObserver(function() { _dbGuardWidth(); });
+                _dbRO = new ResizeObserver(function() { _dbGuardWidth(); });
                 _dbRO.observe(container);
             }
+            const _dbPreviousRemoved = node.onRemoved;
+            node.onRemoved = function () {
+                _dbCloseExpanded();
+                _dbRO?.disconnect();
+                _dbStopPoll();
+                clearInterval(node._dbAdexTimer);
+                clearTimeout(_pageScrollTimer);
+                overlay.remove();
+                return _dbPreviousRemoved?.apply(this, arguments);
+            };
             setTimeout(_dbGuardWidth, 250);
             setTimeout(_dbGuardWidth, 900);
 
@@ -5058,7 +5183,22 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 loadRatingState();
                 loadNodeSettings();
                 refreshFusionBar();
-                doSearch(1);
+                const saved = _dbReadState();
+                if (saved) {
+                    _dbStateQuery = saved.query;
+                    _dbStateInput = typeof saved.input === "string" ? saved.input : saved.query;
+                    _dbStatePage = saved.page;
+                    _dbStateHot = !!saved.hot;
+                    _dbStateTail = !!saved.tail;
+                    searchInput.value = _dbStateInput;
+                    _hotActive = _dbStateHot;
+                    Object.assign(hotBtn.style, _hotActive ? _HOT_STYLE : _DEF_STYLE);
+                    _dbRestoreSelection(saved.selection ?? JSON.parse(selWidget?.value || "{}"));
+                } else {
+                    try { _dbRestoreSelection(JSON.parse(selWidget?.value || "{}")); } catch (_) {}
+                }
+                _dbReady = true;
+                doSearch(saved?.page || 1, saved ? saved.query : null, false, false, !!saved?.tail);
                 node.onResize?.();
             }, 100);
         };
