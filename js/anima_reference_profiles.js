@@ -124,13 +124,17 @@ function row(parent, title, field) {
 }
 async function editProfiles(node) {
     const isStyle = node.type === "AnimaStyleSnapRefs";
+    const wired = node.type === "AnimaWiredCharaSnapRefs";
     const choices = isStyle ? STYLES.slice(2) : CHARS;
     const data = profiles(node);
-    const response = await api.fetchApi("/object_info/LoadImage");
-    if (!response.ok) fail("Cannot read LoadImage options");
-    const info = (await response.json()).LoadImage?.input?.required?.image;
-    const files = Array.isArray(info?.[0]) ? info[0] : info?.[1]?.options;
-    if (!Array.isArray(files)) fail("LoadImage options unavailable");
+    let files = [];
+    if (!wired) {
+        const response = await api.fetchApi("/object_info/LoadImage");
+        if (!response.ok) fail("Cannot read LoadImage options");
+        const info = (await response.json()).LoadImage?.input?.required?.image;
+        files = Array.isArray(info?.[0]) ? info[0] : info?.[1]?.options;
+        if (!Array.isArray(files)) fail("LoadImage options unavailable");
+    }
     const dialog = el("dialog", { style: "width:min(780px,92vw);max-height:85vh;overflow:auto;padding:20px;background:#20232b;color:#eee;border:1px solid #777;border-radius:8px" });
     const pick = el("select");
     for (const name of choices) pick.append(el("option", { value: name }, name));
@@ -144,7 +148,7 @@ async function editProfiles(node) {
     let current = choices[0];
     function store() {
         const p = { ...(data[current] || {}) };
-        if (current !== "Wild") {
+        if (!wired && current !== "Wild") {
             p.image1 = first.value;
             p.image2 = second.value;
         }
@@ -172,8 +176,10 @@ async function editProfiles(node) {
     pick.onchange = () => { store(); current = pick.value; load(); };
     dialog.append(el("h3", {}, isStyle ? "Style presets" : "Chara presets"));
     row(dialog, "Preset", pick);
-    row(dialog, "Reference 1", first);
-    row(dialog, "Reference 2", second);
+    if (!wired) {
+        row(dialog, "Reference 1", first);
+        row(dialog, "Reference 2", second);
+    } else dialog.append(el("p", {}, "参照画像は各 Chara の LoadImage ノードで指定します。"));
     if (!isStyle) {
         dialog.append(wildNote);
         row(dialog, "Character prompt", character);
@@ -210,7 +216,7 @@ app.registerExtension({
             };
             return;
         }
-        if (!["AnimaCharaSnapRefs", "AnimaStyleSnapRefs"].includes(nodeData.name)) return;
+        if (!["AnimaCharaSnapRefs", "AnimaStyleSnapRefs", "AnimaWiredCharaSnapRefs"].includes(nodeData.name)) return;
         const prev = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = prev?.apply(this, arguments);
@@ -225,7 +231,7 @@ app.registerExtension({
                 raw.options.hidden = true;
                 if (raw.element) raw.element.style.display = "none";
             }
-            const button = n.addWidget("button", "Configure presets", null, () => editProfiles(n).catch(e => alert(e.message)), { serialize: false });
+            const button = n.addWidget("button", nodeData.name === "AnimaWiredCharaSnapRefs" ? "キャラ・衣装プロンプト設定" : "Configure presets", null, () => editProfiles(n).catch(e => alert(e.message)), { serialize: false });
             button.serialize = false;
             button.options.serialize = false;
             return result;

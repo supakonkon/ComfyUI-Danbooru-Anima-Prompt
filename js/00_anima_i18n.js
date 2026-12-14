@@ -2632,6 +2632,9 @@ import { JA_TAG_LABELS } from "./tag_labels_ja.js";
             "分辨率": "解像度",
             "宽度": "幅",
             "高度": "高さ",
+            "long_edge": "長辺",
+            "开启自定义": "カスタム",
+            "关闭自定义": "プリセット",
             "使用自定义分辨率": "カスタム解像度を使用",
             "自定义宽度": "カスタム幅",
             "自定义高度": "カスタム高さ",
@@ -3527,7 +3530,13 @@ import { JA_TAG_LABELS } from "./tag_labels_ja.js";
     function animaWidgetText(src) {
         if (typeof src !== "string" || !src) return src;
         if (animaIsZh()) return ANIMA_COMBO_ZH[src] || src;
-        if (animaLang() === "ja") return animaTxt(ANIMA_COMBO_ZH[src] || src);
+        if (animaLang() === "ja") {
+            if (src === "开启自定义") return "カスタム";
+            if (src === "关闭自定义") return "プリセット";
+            if (src === "long_edge") return "長辺";
+            if (/^\d+x\d+\s/.test(src)) return src.replace(/横屏/g, "横長").replace(/竖屏/g, "縦長").replace(/方形/g, "正方形");
+            return animaTxt(ANIMA_COMBO_ZH[src] || src);
+        }
         if (ANIMA_COMBO_EN[src]) return ANIMA_COMBO_EN[src];
         if (Object.prototype.hasOwnProperty.call(EN, src) && EN[src]) return EN[src];
         return src;

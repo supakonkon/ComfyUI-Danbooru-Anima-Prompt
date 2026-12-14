@@ -171,3 +171,125 @@ class AnimaStyleSnapRefs:
 
 NODE_CLASS_MAPPINGS = {"AnimaCharaSnapRefs": AnimaCharaSnapRefs, "AnimaStyleSnapRefs": AnimaStyleSnapRefs}
 NODE_DISPLAY_NAME_MAPPINGS = {"AnimaCharaSnapRefs": "Chara SnapRefs", "AnimaStyleSnapRefs": "Style SnapRefs"}
+
+# Fixed preset combos and explicit, lazy LoadImage inputs. No filename overrides.
+class AnimaCharaChoice:
+    CATEGORY = "Danbooru Anima"
+    FUNCTION = "select"
+    RETURN_TYPES = ("STRING", "INT")
+    RETURN_NAMES = ("STRING", "INDEX")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"choice": (list(CHARS), {"default": CHARS[0]})}}
+
+    def select(self, choice):
+        return choice, CHARS.index(choice)
+
+
+class AnimaStyleChoice(AnimaCharaChoice):
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"choice": (list(STYLES), {"default": STYLES[0]})}}
+
+    def select(self, choice):
+        return choice, STYLES.index(choice)
+
+
+def char_slot(choice, ref, second_subject=False):
+    i = CHARS.index(choice)
+    if i == 0:
+        return "b1" if second_subject else ("a1" if ref == 1 else "a2")
+    return f"chara{i}_{ref}"
+
+
+class AnimaWiredCharaSnapRefs:
+    CATEGORY = "Danbooru Anima"
+    FUNCTION = "route"
+    RETURN_TYPES = AnimaCharaSnapRefs.RETURN_TYPES
+    RETURN_NAMES = AnimaCharaSnapRefs.RETURN_NAMES
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        spec = AnimaCharaSnapRefs.INPUT_TYPES()
+        spec["optional"].update({
+            f"chara{i}_{j}": ("IMAGE", {"lazy": True})
+            for i in range(1, 6) for j in (1, 2)
+        })
+        return spec
+
+    def _selection(self, prompt, chara_a, chara_b, profiles_json):
+        n = main_count(prompt)
+        a = profile(profiles_json, chara_a, CHARS)
+        b = profile(profiles_json, chara_b, CHARS) if n == 2 else None
+        first = char_slot(chara_a, 1)
+        second = char_slot(chara_b, 1, True) if n == 2 else char_slot(chara_a, 2)
+        return n, a, b, first, second
+
+    def check_lazy_status(self, prompt, chara_a, chara_b, profiles_json, include_outfit, **images):
+        _, _, _, first, second = self._selection(prompt, chara_a, chara_b, profiles_json)
+        return list(dict.fromkeys(k for k in (first, second) if images.get(k) is None))
+
+    def route(self, prompt, chara_a, chara_b, profiles_json, include_outfit=True, **images):
+        n, a, b, first, second = self._selection(prompt, chara_a, chara_b, profiles_json)
+        chars = [a, b] if b is not None else [a]
+        identity = append_tags("", *(p["character_prompt"] for p in chars))
+        outfit = append_tags("", *(p["outfit_prompt"] for p in chars)) if include_outfit else ""
+        return (require_image(images.get(first), first), require_image(images.get(second), second),
+                n == 2, append_tags(prompt, identity, outfit), identity, outfit)
+
+
+class AnimaWiredStyleSnapRefs:
+    CATEGORY = "Danbooru Anima"
+    FUNCTION = "route"
+    INPUT_IS_LIST = True
+    RETURN_TYPES = AnimaStyleSnapRefs.RETURN_TYPES
+    RETURN_NAMES = AnimaStyleSnapRefs.RETURN_NAMES
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "choice": ("STRING", {"forceInput": True}),
+            "style_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05}),
+            "use_style2": ("BOOLEAN", {"default": False, "label_on": "Style2 ON", "label_off": "Style2 OFF"}),
+        }, "optional": {
+            "danbooru": ("IMAGE", {"lazy": True}),
+            **{f"artist{i}_{j}": ("IMAGE", {"lazy": True}) for i in range(1, 6) for j in (1, 2)}
+        }}
+
+    def _selection(self, choice, style_strength, use_style2):
+        name = single(choice, "Style choice")
+        i = STYLES.index(name)
+        strength = float(single(style_strength, "Style strength"))
+        if i == 0 or strength <= 0:
+            return [], 0.0
+        if i == 1:
+            return ["danbooru"], strength
+        k = i - 1
+        keys = [f"artist{k}_1"]
+        if single(use_style2, "Style2"):
+            keys.append(f"artist{k}_2")
+        return keys, strength
+
+    def check_lazy_status(self, choice, style_strength, use_style2, **images):
+        keys, _ = self._selection(choice, style_strength, use_style2)
+        return [k for k in keys if missing(images.get(k))]
+
+    def route(self, choice, style_strength, use_style2, **images):
+        keys, strength = self._selection(choice, style_strength, use_style2)
+        refs = [require_image(single(images.get(k), k), k) for k in keys]
+        return (refs[0] if refs else None, refs[1] if len(refs) > 1 else None, strength)
+
+
+NODE_CLASS_MAPPINGS.update({
+    "AnimaCharaChoice": AnimaCharaChoice,
+    "AnimaStyleChoice": AnimaStyleChoice,
+    "AnimaWiredCharaSnapRefs": AnimaWiredCharaSnapRefs,
+    "AnimaWiredStyleSnapRefs": AnimaWiredStyleSnapRefs,
+})
+NODE_DISPLAY_NAME_MAPPINGS.update({
+    "AnimaCharaChoice": "Chara Preset Combo",
+    "AnimaStyleChoice": "Style Preset Combo",
+    "AnimaWiredCharaSnapRefs": "Chara SnapRefs (Wired)",
+    "AnimaWiredStyleSnapRefs": "Style SnapRefs (Wired)",
+})
