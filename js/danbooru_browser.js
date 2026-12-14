@@ -4231,6 +4231,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             let _currentForceTags = null;
             node.__dbSearch = (q) => { try { searchInput.value = q; _currentForceTags = null; doSearch(1); } catch(e){} };
                 const doSearch = async (page = 1, forceTags = null, append = false, force = false, tail = false, keepSelection = false) => {
+                _dbHideHover();
                 if (_historyMode) leaveHistoryMode();
                 const _gen = append ? _searchGen : (++_searchGen);
                 if (!append) { doSearch._scoreRetry = 0; doSearch._scoreRetrying = false; }
@@ -4532,7 +4533,88 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 dialog.close();
                 dialog.remove();
             };
+
+            // Passive preview: reuse the displayed image. No selection,
+            // focus change, graph mutation or intercepted input events.
+            let _dbHoverTimer = null, _dbHoverLayer = null, _dbHoverTarget = null;
+            const _dbHideHover = () => {
+                clearTimeout(_dbHoverTimer);
+                _dbHoverTimer = null;
+                _dbHoverTarget = null;
+                _dbHoverLayer?.remove();
+                _dbHoverLayer = null;
+            };
+            const _dbHoverGeometry = (rect, iw, ih, vw, vh) => {
+                const gap = 12;
+                const maxW = Math.min(640, vw - 2*gap, rect.width*2.5);
+                const maxH = Math.min(vh*0.78, vh - 2*gap);
+                let scale = Math.min(maxW/iw, maxH/ih);
+                const candidates = [
+                    {side:"right",scale:Math.min(scale,(vw-rect.right-2*gap)/iw)},
+                    {side:"left",scale:Math.min(scale,(rect.left-2*gap)/iw)},
+                    {side:"below",scale:Math.min(scale,(vh-rect.bottom-2*gap)/ih)},
+                    {side:"above",scale:Math.min(scale,(rect.top-2*gap)/ih)}
+                ].sort((a,b)=>b.scale-a.scale);
+                const best = candidates[0];
+                // Prefer free space beside the source; otherwise a passive overlay.
+                const adjacent = best.scale*iw >= rect.width*1.15;
+                if (adjacent) scale = best.scale;
+                if (!(scale > 0)) return null;
+                const width = Math.round(iw*scale), height = Math.round(ih*scale);
+                if (width <= rect.width && height <= rect.height) return null;
+                const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+                let x=rect.left+(rect.width-width)/2, y=rect.top+(rect.height-height)/2;
+                if(adjacent){
+                    if(best.side==="right")x=rect.right+gap;
+                    if(best.side==="left")x=rect.left-width-gap;
+                    if(best.side==="below")y=rect.bottom+gap;
+                    if(best.side==="above")y=rect.top-height-gap;
+                }
+                return {width,height,left:clamp(x,gap,vw-width-gap),top:clamp(y,gap,vh-height-gap)};
+            };
+            const _dbAttachHover = (img, card) => {
+                img.addEventListener("pointerenter", e => {
+                    _dbHideHover();
+                    if(e.pointerType !== "mouse" || e.buttons) return;
+                    _dbHoverTarget = img;
+                    _dbHoverTimer = setTimeout(() => {
+                        _dbHoverTimer = null;
+                        if(_dbHoverTarget!==img || !img.isConnected || !img.matches(":hover")
+                            || !img.complete || !img.naturalWidth || !img.naturalHeight
+                            || document.hidden || window.__animaGalleryPtrDown || _dbImagePreview) return;
+                        const bounds = _dbHoverGeometry(img.getBoundingClientRect(),
+                            img.naturalWidth,img.naturalHeight,window.innerWidth,window.innerHeight);
+                        if(!bounds)return;
+                        const layer=document.createElement("div");
+                        layer.className="db-passive-preview";
+                        layer.setAttribute("aria-hidden","true");
+                        Object.assign(layer.style,{position:"fixed",pointerEvents:"none",zIndex:"10001",
+                            left:bounds.left+"px",top:bounds.top+"px",width:bounds.width+"px",
+                            height:bounds.height+"px",borderRadius:"8px",overflow:"hidden",
+                            background:"#15151b",boxShadow:"0 4px 22px rgba(0,0,0,.6)",
+                            outline:"1px solid #666"});
+                        const enlarged=document.createElement("img");
+                        enlarged.draggable=false;
+                        enlarged.alt="";
+                        enlarged.style.cssText="display:block;width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none;";
+                        enlarged.src=img.currentSrc || img.src;
+                        enlarged.onerror=()=>{if(_dbHoverLayer===layer)_dbHideHover();};
+                        layer.append(enlarged);
+                        document.body.append(layer);
+                        _dbHoverLayer=layer;
+                    },1000);
+                });
+                img.addEventListener("pointerleave",()=>{if(_dbHoverTarget===img)_dbHideHover();});
+                card.addEventListener("pointerleave",()=>{if(_dbHoverTarget===img)_dbHideHover();});
+            };
+            // Passive listeners dismiss the preview without consuming events.
+            const _dbHoverEvents = ["wheel","pointerdown","scroll","pointercancel"];
+            for(const event of _dbHoverEvents)gridContainer.addEventListener(event,_dbHideHover,{passive:true,capture:true});
+            window.addEventListener("blur",_dbHideHover);
+            window.addEventListener("resize",_dbHideHover);
+            document.addEventListener("visibilitychange",_dbHideHover);
             const _dbOpenImagePreview = (post) => {
+                _dbHideHover();
                 const urls = post._archiveHistory ? [
                     ...(post.original_saved ? [_historyImageUrl(post,"original")] : []),
                     _historyImageUrl(post,"reference"), _historyImageUrl(post,"thumb")
@@ -4597,6 +4679,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             };
             const renderGrid = (posts, append = false) => {
                 if (!append) {
+                    _dbHideHover();
                     gridContainer.innerHTML = "";
                     _seenIds = new Set();
                     _lastGridPosts = [];
@@ -4667,6 +4750,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         }
                     });
                     // 缩略图起步：进视口（±200px）才换高清（地藏画廊机制，省内存/渲染）
+                    _dbAttachHover(img,card);
                     if (window.IntersectionObserver && _dbIO) _dbIO.observe(img);
 
                     // 视频标记
@@ -4831,6 +4915,18 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
 
                     const actRow = $el("div", { className: "db-act-row" });
                     actRow.append(favImgBtn, tagBtn, clsBtn, zoomBtn);
+                    if(post._archiveHistory){
+                        const removeBtn=$el("button",{
+                            type:"button",className:"db-act",textContent:"🗑",
+                            title:"使用履歴から削除"
+                        });
+                        removeBtn.setAttribute("aria-label","使用履歴から削除");
+                        removeBtn.onclick=e=>{
+                            e.preventDefault();e.stopPropagation();
+                            removeHistoryPost(post,removeBtn);
+                        };
+                        actRow.append(removeBtn);
+                    }
                     card.append(img, scoreBadge, multiCb, rb, actRow);
                     if (post._archiveHistory) {
                         const meta = $el("div",{className:"db-history-meta",style:{padding:"5px 7px",minHeight:"42px",boxSizing:"border-box",background:"var(--anima-bg-deep)",color:"#f1f5f9",lineHeight:"1.35",overflowWrap:"anywhere"}});
@@ -5152,8 +5248,10 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             const _historyMessage = text => {
                 gridContainer.replaceChildren($el("div",{textContent:text,style:{gridColumn:"1/-1",padding:"24px",textAlign:"center",color:"#e2e8f0"}}));
             };
-            const showHistoryPage = (page = 1) => {
+            const showHistoryPage = (page = 1, keepScroll = false) => {
                 if (!_historyMode || _historyLoading) return;
+                _dbHideHover();
+                const oldPage = _historyPage, scrollTop = gridContainer.scrollTop;
                 const matches = _historyMatches();
                 const total = Math.max(1,Math.ceil(matches.length/HISTORY_PAGE_SIZE));
                 _historyPage = Math.min(total,Math.max(1,Number(page)||1));
@@ -5165,13 +5263,45 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     for (const post of posts) if(post.classified) tagCache[post.id] = post.classified;
                     renderGrid(posts,false);
                 } else _historyMessage(_historyError || "使用履歴なし");
-                gridContainer.scrollTop = 0;
+                gridContainer.scrollTop = keepScroll && oldPage === _historyPage ? scrollTop : 0;
                 pageStatus.textContent = "履歴 "+_historyPage+" / "+total+" ページ · "+matches.length+"件";
                 prevBtn.disabled = _historyPage <= 1;
                 nextBtn.disabled = lastBtn.disabled = _historyPage >= total;
                 jumpInput.max = String(total);
                 jumpInput.placeholder = "1-"+total;
                 jumpBtn.disabled = false;
+            };
+
+            const _historyRemoving = new Set();
+            const removeHistoryPost = async (post,button) => {
+                if (!_historyMode || _historyRemoving.has(post.id)) return;
+                _dbHideHover();
+                const active = Number(selectedPostId)===Number(post.id)
+                    || [..._multiSelections,...Object.values(_fusionSlots).flatMap(s=>[...s])]
+                        .some(id=>Number(id)===Number(post.id));
+                const note=active?"\n現在の選択は維持されます。再使用すると履歴に再登録されます。":"";
+                if (!window.confirm("使用履歴から #"+post.id+" を削除しますか？"+note)) return;
+                _historyRemoving.add(post.id);
+                button.disabled=true;
+                try {
+                    const response=await fetch("/danbooru_anima/history/"+Number(post.id)+"/remove",{
+                        method:"POST",headers:{"Content-Type":"application/json"},
+                        body:JSON.stringify({confirm:true})
+                    });
+                    const data=await response.json();
+                    if(!response.ok || data.success!==true)throw Error(data.error || "HTTP "+response.status);
+                    if(_historyMode){
+                        // Keep the current selection payload and cached post lookup intact.
+                        _historyRows=_historyRows.filter(p=>Number(p.id)!==Number(post.id));
+                        showHistoryPage(_historyPage,true);
+                        if(active && !currentPosts.some(p=>Number(p.id)===Number(post.id)))currentPosts=[...currentPosts,post];
+                    }
+                }catch(e){
+                    if(_historyMode)pageInfo.textContent="履歴削除失敗: "+e.message;
+                }finally{
+                    _historyRemoving.delete(post.id);
+                    button.disabled=false;
+                }
             };
             historyQuery.oninput = historySort.onchange = () => showHistoryPage(1);
             function leaveHistoryMode() {
@@ -5195,6 +5325,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 return doSearch(page,query,false,false,tail,true);
             };
             const openUsageHistory = async () => {
+                _dbHideHover();
                 const gen = ++_searchGen;
                 _historyMode = true;
                 _historyLoading = true;
@@ -5399,6 +5530,11 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             const _dbPreviousRemoved = node.onRemoved;
             node.onRemoved = function () {
                 _dbCloseImagePreview();
+                _dbHideHover();
+                for(const event of _dbHoverEvents)gridContainer.removeEventListener(event,_dbHideHover,true);
+                window.removeEventListener("blur",_dbHideHover);
+                window.removeEventListener("resize",_dbHideHover);
+                document.removeEventListener("visibilitychange",_dbHideHover);
                 ++_searchGen;
                 _historyMode = false;
                 _dbRO?.disconnect();

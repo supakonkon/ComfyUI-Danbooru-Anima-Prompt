@@ -258,13 +258,38 @@ def prepare(pid, hint=None):
         return meta
 
 
+def remove_history(pid):
+    """Remove the visible usage record, not assets referenced by saved prompts.
+    Keep the event ledger so an old PNG import cannot undo the removal.
+    A later accepted job starts a new visible usage count.
+    """
+    pid = pid_of(pid)
+    with _LOCK:
+        meta = read(pid)
+        if not meta:
+            return False
+        if not meta.get("use_count"):
+            return True
+        meta["deleted_at"] = now()
+        meta["use_count"] = 0
+        meta["first_used"] = None
+        meta["last_used"] = None
+        _save(meta)
+        return True
+
+
+def _before_removal(meta, timestamp):
+    cutoff = (meta or {}).get("deleted_at")
+    return bool(cutoff and datetime.fromisoformat(timestamp) <= datetime.fromisoformat(cutoff))
+
+
 def record(pids, event, timestamp=None):
     """Idempotent per submitted job and post; count only accepted submissions."""
     timestamp = timestamp or now()
     with _LOCK:
         for pid in set(pids):
             meta = read(pid)
-            if not meta or event in meta.get("events", []):
+            if not meta or event in meta.get("events", []) or _before_removal(meta, timestamp):
                 continue
             meta.setdefault("events", []).append(event)
             meta["use_count"] = int(meta.get("use_count") or 0) + 1
@@ -398,7 +423,7 @@ def import_outputs():
             timestamp = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat()
             for pid, hint in items.items():
                 old = read(pid)
-                if old and event in old.get("events", []):
+                if old and (event in old.get("events", []) or _before_removal(old, timestamp)):
                     continue
                 # Do not count output PNGs produced by the new archive-aware submission again.
                 if any(isinstance(n, dict) and n.get("class_type") == "DanbooruBrowser" and
@@ -446,6 +471,22 @@ def register_routes(routes):
                                 headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache"})
         except (OSError, ValueError, KeyError, TypeError):
             return web.Response(status=404)
+
+    @routes.post("/danbooru_anima/history/{pid}/remove")
+    async def history_remove(request):
+        if request.content_type != "application/json":
+            return web.json_response({"success": False, "error": "JSON required"}, status=415)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or body.get("confirm") is not True:
+                return web.json_response({"success": False, "error": "Confirmation required"}, status=400)
+            pid = pid_of(request.match_info["pid"])
+            removed = await asyncio.to_thread(remove_history, pid)
+            return web.json_response({"success": removed}, status=200 if removed else 404)
+        except (ValueError, TypeError):
+            return web.json_response({"success": False, "error": "Invalid post ID or JSON"}, status=400)
+        except OSError:
+            return web.json_response({"success": False, "error": "Unable to update archive metadata"}, status=500)
 
     @routes.post("/danbooru_anima/history_import_outputs")
     async def history_import(request):

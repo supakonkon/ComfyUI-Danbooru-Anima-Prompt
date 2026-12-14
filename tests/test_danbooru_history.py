@@ -69,6 +69,28 @@ class ArchiveTests(unittest.TestCase):
         h.record(pids,"modal:job2")
         self.assertEqual(h.list_entries()[0]["use_count"],2)
 
+    def test_remove_history_without_breaking_archived_reference(self):
+        p = self.prompt()
+        ids, files = h.prepare_prompt(p)
+        h.record(ids, "modal:old", "2025-01-01T00:00:00+00:00")
+        self.assertTrue(h.remove_history(123))
+        self.assertEqual(h.list_entries(), [])
+        deleted = h.read(123)
+        self.assertTrue(deleted["deleted_at"])
+        self.assertTrue(h.remove_history(123))
+        self.assertEqual(h.read(123)["deleted_at"], deleted["deleted_at"])
+        self.assertFalse(h.remove_history(999))
+        self.assertTrue(h.archive_path(123,files[0]).is_file())
+        self.assertEqual(h.archived_result(123,json.loads(p["87"]["inputs"]["selection_data"])["_archive"]["123"])[0], self.raw)
+        h.record(ids,"modal:old","2025-01-01T00:00:00+00:00")
+        h.record(ids,"png:old-import","2025-01-02T00:00:00+00:00")
+        self.assertEqual(h.list_entries(), [])
+        h.record(ids,"modal:new","2099-01-01T00:00:00+00:00")
+        self.assertEqual(h.list_entries()[0]["use_count"],1)
+        self.assertEqual(h.read(123)["first_used"],"2099-01-01T00:00:00+00:00")
+        with self.assertRaises(ValueError):
+            h.remove_history("../123")
+
     def test_fusion_and_tag_only(self):
         p=self.prompt()
         ins=p["87"]["inputs"]
