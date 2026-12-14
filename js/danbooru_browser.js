@@ -1160,7 +1160,9 @@ app.registerExtension({
                     + ".db-fav-overlay .db-fav-hover-actions .db-img-large{color:#4caf50;}"
                     + ".db-fav-overlay .db-fav-hover-actions .db-img-del{color:#f87171;background:rgba(42,22,22,0.72);}"
                     + ".danbooru-anima-browser .db-act-row{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-evenly;padding:16px 2px 7px;z-index:5;opacity:0;pointer-events:none;transition:opacity .15s ease;background:linear-gradient(transparent,rgba(0,0,0,0.55));}"
-                    + ".danbooru-anima-browser .db-img-card:hover .db-act-row{opacity:1;pointer-events:auto;}"
+                    + ".danbooru-anima-browser .db-img-card:hover .db-act-row,.danbooru-anima-browser .db-img-card:focus-within .db-act-row{opacity:1;pointer-events:auto;}"
+                    + ".danbooru-anima-browser .db-act-zoom{border:0;background:transparent;color:#fff;padding:2px 0;font-family:inherit;}"
+                    + ".db-image-preview::backdrop{background:rgba(0,0,0,.88);}"
                     + ".danbooru-anima-browser .db-act{flex:1;text-align:center;cursor:pointer;font-size:20px;line-height:1;user-select:none;filter:drop-shadow(0 0 3px rgba(0,0,0,.8));}"
                     + ".danbooru-anima-browser .db-act:hover{transform:translateY(-1px);filter:drop-shadow(0 0 4px rgba(0,0,0,.95)) brightness(1.3);}"
                     + ".danbooru-anima-browser .db-hover-badge{opacity:0;transition:opacity .15s ease;}"
@@ -4463,6 +4465,75 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             let _lastOrigUrl = "";
             let _lastIsVideo = false;
             let _lastPostUrl = "";
+            // Large image preview: independent of selection_data and the search state.
+            let _dbImagePreview = null;
+            const _dbCloseImagePreview = () => {
+                if (!_dbImagePreview) return;
+                const dialog = _dbImagePreview;
+                _dbImagePreview = null;
+                dialog.close();
+                dialog.remove();
+            };
+            const _dbOpenImagePreview = (post) => {
+                const urls = [...new Set((post.is_video
+                    ? [post.sample_url, post.preview_url]
+                    : [post.large_url, post.sample_url, post.preview_url, post.file_url]
+                ).filter(u => typeof u === "string" && u.trim()))];
+                if (!urls.length) return;
+                _dbCloseImagePreview();
+                const dialog = document.createElement("dialog");
+                dialog.className = "db-image-preview";
+                dialog.setAttribute("aria-label", "画像拡大");
+                dialog.style.cssText = "position:fixed;inset:0;margin:auto;padding:0;border:0;background:transparent;color:white;width:96vw;height:94vh;max-width:none;max-height:none;overflow:hidden;";
+                const pane = document.createElement("div");
+                pane.style.cssText = "position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;";
+                const image = document.createElement("img");
+                image.alt = "#" + post.id;
+                image.style.cssText = "display:block;max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-out;";
+                image.draggable = false;
+                const close = document.createElement("button");
+                close.type = "button";
+                close.textContent = "×";
+                close.title = "閉じる (Esc)";
+                close.setAttribute("aria-label", "閉じる");
+                close.style.cssText = "position:absolute;top:8px;right:8px;z-index:1;width:40px;height:40px;border:1px solid #777;border-radius:8px;background:rgba(0,0,0,.75);color:white;font-size:28px;cursor:pointer;";
+                const status = document.createElement("span");
+                status.textContent = "読み込み中…";
+                status.style.cssText = "position:absolute;bottom:8px;left:8px;padding:4px 8px;border-radius:4px;background:rgba(0,0,0,.7);pointer-events:none;";
+                let index = 0;
+                const load = () => {
+                    image.src = "/danbooru_anima/image_proxy?url=" + encodeURIComponent(urls[index]);
+                };
+                image.onload = () => { status.hidden = true; };
+                image.onerror = () => {
+                    if (++index < urls.length) load();
+                    else {
+                        status.hidden = false;
+                        status.textContent = "画像の読み込みに失敗しました";
+                    }
+                };
+                close.onclick = image.onclick = _dbCloseImagePreview;
+                dialog.addEventListener("click", e => {
+                    if (e.target === dialog || e.target === pane) _dbCloseImagePreview();
+                });
+                dialog.addEventListener("cancel", e => {
+                    e.preventDefault();
+                    _dbCloseImagePreview();
+                });
+                dialog.addEventListener("close", () => {
+                    if (_dbImagePreview === dialog) _dbImagePreview = null;
+                    dialog.remove();
+                }, { once: true });
+                pane.append(image, close, status);
+                dialog.append(pane);
+                document.body.append(dialog);
+                _dbImagePreview = dialog;
+                try { dialog.showModal(); load(); }
+                catch (err) {
+                    _dbCloseImagePreview();
+                    console.error("[Danbooru] Image preview:", err);
+                }
+            };
             const renderGrid = (posts, append = false) => {
                 if (!append) {
                     gridContainer.innerHTML = "";
@@ -4675,11 +4746,23 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         }
                     });
                     // 🖼️ 大图按钮
+                    const zoomBtn = $el("button", {
+                        className: "db-act db-act-zoom",
+                        type: "button",
+                        textContent: "⛶",
+                        title: "画像を拡大"
+                    });
+                    zoomBtn.setAttribute("aria-label", "画像を拡大");
+                    zoomBtn.onclick = (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        _dbOpenImagePreview(post);
+                    };
 
                     multiCb.onclick = (e) => { e.stopPropagation(); selectPost(post, card); };
 
                     const actRow = $el("div", { className: "db-act-row" });
-                    actRow.append(favImgBtn, tagBtn, clsBtn);
+                    actRow.append(favImgBtn, tagBtn, clsBtn, zoomBtn);
                     card.append(img, scoreBadge, multiCb, rb, actRow);
                     if (videoBadge) card.append(videoBadge);
                     // 恢复融合角标（翻页/无限加载后保持选中显示）
@@ -5168,6 +5251,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             }
             const _dbPreviousRemoved = node.onRemoved;
             node.onRemoved = function () {
+                _dbCloseImagePreview();
                 _dbCloseExpanded();
                 _dbRO?.disconnect();
                 _dbStopPoll();
