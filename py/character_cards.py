@@ -191,4 +191,4 @@ def register_char_card_routes():
         except Exception as e:
             return web.json_response({"success": False, "error": str(e)}, status=500)
 
-    print("[AnimaRandom] 角色卡 API 路由已注册")
+    print("[AnimaRandom] キャラクターカードAPIルートを登録しました")

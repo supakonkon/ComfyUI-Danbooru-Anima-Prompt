@@ -55,9 +55,9 @@ try:
     from .py.gelbooru_browser import NODE_DISPLAY_NAME_MAPPINGS as _gb_display
     gb_mappings = _gb_mappings
     gb_display = _gb_display
-    print("[DanbooruAnima] Gelbooru 节点已加载")
+    print("[DanbooruAnima] Gelbooruノードを読み込みました")
 except Exception as e:
-    print(f"[DanbooruAnima] Gelbooru 节点加载失败 (D站功能不受影响): {e}")
+    print(f"[DanbooruAnima] Gelbooruノードの読み込みに失敗（Danbooruには影響しません）: {e}")
     traceback.print_exc()
 
 
@@ -86,7 +86,7 @@ try:
     from .py.gelbooru_browser import register_routes as register_gb_routes
     register_gb_routes()
 except Exception as e:
-    print(f"[DanbooruAnima] Gelbooru 路由注册失败: {e}")
+    print(f"[DanbooruAnima] Gelbooruルートの登録に失敗: {e}")
 
 # 数据备份/恢复路由
 from .py.data_backup import register_routes as register_backup_routes
@@ -94,7 +94,7 @@ register_backup_routes()
 
 # Maintained fork: do not register output-management / file-serving APIs.
 # These features are not needed for prompt generation and exceed its trust boundary.
-print("[DanbooruAnima] API 路由已注册")
+print("[DanbooruAnima] APIルートを登録しました")
 
 # ── 合并节点映射 ───────────────────────────────────
 
@@ -134,6 +134,6 @@ NODE_DISPLAY_NAME_MAPPINGS.update(agm_display)
 NODE_DISPLAY_NAME_MAPPINGS.update(apick_display)
 
 
-print(f"[DanbooruAnima] 节点已加载: {len(NODE_CLASS_MAPPINGS)} 个")
+print(f"[DanbooruAnima] ノード読み込み完了: {len(NODE_CLASS_MAPPINGS)} 件")
 for name, cls in NODE_CLASS_MAPPINGS.items():
     print(f"  ├── {name}")

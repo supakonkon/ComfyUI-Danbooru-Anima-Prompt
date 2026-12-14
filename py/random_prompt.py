@@ -59,7 +59,7 @@ def _load_cn_char_index():
                             if '\u4e00' <= ch <= '\u9fff':
                                 _CHAR_INDEX.setdefault(ch, set()).add(cn_part)
                     loaded += 1
-                print(f"[AnimaRandom] 中文角色索引已加载: {loaded} 角色, {len(_CN_CHAR_INDEX)} 中文条目, {len(_CHAR_INDEX)} 汉字")
+                print(f"[AnimaRandom] 中国語キャラクター索引を読み込みました: {loaded} キャラ、{len(_CN_CHAR_INDEX)} 項目、{len(_CHAR_INDEX)} 漢字")
                 break
         except (UnicodeDecodeError, Exception):
             continue
@@ -643,4 +643,4 @@ def register_random_routes():
         except Exception as e:
             return web.json_response({"success": False, "error": str(e)}, status=500)
 
-    print("[AnimaRandom] 随机提示词 API 路由已注册")
+    print("[AnimaRandom] ランダムプロンプトAPIルートを登録しました")

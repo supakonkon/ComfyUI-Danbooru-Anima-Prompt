@@ -52,7 +52,7 @@ def _make_session():
                 sess = None
     except Exception as e:
         if not _backend_logged:
-            print("[AnimaDex] curl_cffi 不可用: %s" % e)
+            print("[AnimaDex] curl_cffi 利用不可: %s" % e)
     if sess is None:
         try:
             import cloudscraper
@@ -62,7 +62,7 @@ def _make_session():
             label = "cloudscraper"
         except Exception as e:
             if not _backend_logged:
-                print("[AnimaDex] cloudscraper 不可用: %s" % e)
+                print("[AnimaDex] cloudscraper 利用不可: %s" % e)
     if sess is None:
         sess = requests.Session()
         _disable_env_proxy(sess)
@@ -70,7 +70,7 @@ def _make_session():
         label = "requests"
     if not _backend_logged:
         _backend_logged = True
-        print("[AnimaDex] HTTP 使用 %s（开着系统代理就走代理，代理端口连不上再直连）" % label)
+        print("[AnimaDex] HTTP: %s（システムプロキシを優先し、接続不可時は直接接続）" % label)
     return sess
 
 
@@ -172,9 +172,9 @@ def _log_route(proxy):
         return
     _route_logged = label
     if proxy:
-        print("[AnimaDex] 请求走系统代理 %s" % proxy)
+        print("[AnimaDex] システムプロキシ経由で接続 %s" % proxy)
     else:
-        print("[AnimaDex] 请求直连（系统代理未开或刚才连不上）")
+        print("[AnimaDex] 直接接続（システムプロキシ未設定または接続不可）")
 
 
 def _adex_headers(accept):
@@ -231,7 +231,7 @@ def adex_get(url, params=None, timeout=20, accept="application/json,text/plain,*
         msg = str(e1) or type(e1).__name__
         if proxy and _is_proxy_refused(msg):
             _proxy_dead_until = time.monotonic() + 45
-            print("[AnimaDex] 系统代理连不上，45 秒内改直连: %s" % msg[:180])
+            print("[AnimaDex] システムプロキシ接続不可、45秒間は直接接続: %s" % msg[:180])
             _log_route("")
             _drop_session()
             try:
@@ -246,9 +246,9 @@ def adex_get(url, params=None, timeout=20, accept="application/json,text/plain,*
         if not proxy and fresh:
             _proxy_dead_until = 0.0
             retry = fresh
-            print("[AnimaDex] 直连超时，改走系统代理 %s" % fresh)
+            print("[AnimaDex] 直接接続がタイムアウト、システムプロキシへ切替 %s" % fresh)
         else:
-            print("[AnimaDex] 超时，同路线再试一次 route=%s" % (proxy or "direct"))
+            print("[AnimaDex] タイムアウト、同じ経路で再試行 route=%s" % (proxy or "direct"))
         _log_route(retry)
         try:
             return _call_get(url, params, timeout, headers, retry or None)
@@ -300,7 +300,7 @@ def _search(mode, query, limit=36, filters=None, page=1, sort="count"):
     except Exception as e:
         msg = str(e) or type(e).__name__
         _last_err = msg
-        print("[AnimaDex] 搜索失败 backend=%s: %s" % (_HTTP_BACKEND, msg))
+        print("[AnimaDex] 検索に失敗 backend=%s: %s" % (_HTTP_BACKEND, msg))
         return [], 0
 
 
@@ -330,7 +330,7 @@ def _search_facets(mode):
     except Exception as e:
         msg = str(e) or type(e).__name__
         _last_err = msg
-        print("[AnimaDex] facets 失败: %s" % msg)
+        print("[AnimaDex] facets の取得に失敗: %s" % msg)
     return {}
 
 
@@ -408,9 +408,9 @@ def register_routes():
                     content_type=ctype,
                     headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"},
                 )
-            print("[AnimaDex] 图片代理 HTTP %s host=%s" % (resp.status_code, host))
+            print("[AnimaDex] 画像プロキシ HTTP %s host=%s" % (resp.status_code, host))
         except Exception as e:
-            print("[AnimaDex] 图片代理失败: %s" % e)
+            print("[AnimaDex] 画像プロキシに失敗: %s" % e)
         return web.json_response({"error": "proxy fail"}, status=502)
 
     @PromptServer.instance.routes.post("/danbooru_anima/animadex_search")

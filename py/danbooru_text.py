@@ -320,7 +320,7 @@ def register_weilin_routes():
                 with open(_preset_data_file, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
         except Exception as e:
-            print(f"[Anima] 保存 preset_user_data 失败: {e}")
+            print(f"[Anima] preset_user_data の保存に失敗: {e}")
 
     @PromptServer.instance.routes.get("/danbooru_anima/preset_data")
     async def get_preset_data(request):

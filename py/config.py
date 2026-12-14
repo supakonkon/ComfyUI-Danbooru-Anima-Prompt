@@ -52,7 +52,7 @@ def load_settings():
                     data.setdefault(key, value)
                 return data
     except Exception as e:
-        print(f"[DanbooruAnima] 加载设置失败: {e}")
+        print(f"[DanbooruAnima] 設定の読み込みに失敗: {e}")
     return dict(DEFAULT_SETTINGS)
 
 def save_settings(settings):
@@ -68,5 +68,5 @@ def save_settings(settings):
                 os.unlink(tmp)
         return True
     except Exception as e:
-        print(f"[DanbooruAnima] 保存设置失败: {e}")
+        print(f"[DanbooruAnima] 設定の保存に失敗: {e}")
         return False

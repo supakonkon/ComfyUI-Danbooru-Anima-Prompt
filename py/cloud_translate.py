@@ -220,7 +220,7 @@ def _baidu_request(q, appid, secret, from_lang, to_lang, llm, bearer=""):
                 resp = _session.post(url, data=payload, timeout=20)
             data = resp.json()
         except Exception as e:
-            print(f"[Anima] 百度翻译请求失败: {e}")
+            print(f"[Anima] Baidu翻訳リクエストに失敗: {e}")
             return None
         if not isinstance(data, dict):
             return None
@@ -230,14 +230,14 @@ def _baidu_request(q, appid, secret, from_lang, to_lang, llm, bearer=""):
         except (TypeError, ValueError):
             code_n = None
         if code_n in _BAIDU_FATAL:
-            print(f"[Anima] 百度翻译错误 {code} {(data.get('error_msg') or '')[:160]}")
+            print(f"[Anima] Baidu翻訳エラー {code} {(data.get('error_msg') or '')[:160]}")
             return {"_fatal": True}
         if code_n in _BAIDU_RETRY and attempt < 2:
             last = data
             continue
         if code_n is not None and "trans_result" not in data:
             if last is None or attempt == 2:
-                print(f"[Anima] 百度翻译错误 {code} {(data.get('error_msg') or '')[:160]}")
+                print(f"[Anima] Baidu翻訳エラー {code} {(data.get('error_msg') or '')[:160]}")
             return data
         return data
     return last
@@ -312,7 +312,7 @@ def translate_via_baidu_llm(texts, api_key, from_lang="en", to_lang="zh", appid=
     if api_key and ":" in api_key:
         return _translate_baidu_many(texts, api_key, from_lang, to_lang, True)
     if not api_key or not appid:
-        print("[Anima] 百度大模型翻译缺少 API Key 或 APP ID")
+        print("[Anima] Baidu LLM翻訳のAPI KeyまたはAPP IDが未設定")
         return {}
     return _translate_baidu_bearer(texts, appid, api_key, from_lang, to_lang)
 
@@ -503,13 +503,13 @@ def _llm_once(texts, base_url, model, api_key, system_prompt, from_lang, to_lang
         resp = _session.post(f"{base_url.rstrip('/')}/chat/completions",
                              headers=headers, json=payload, timeout=60)
         if resp.status_code != 200:
-            print(f"[Anima] LLM翻译失败 status={resp.status_code} body={resp.text[:300]}")
+            print(f"[Anima] LLM翻訳に失敗 status={resp.status_code} body={resp.text[:300]}")
             return {}
         data = resp.json()
         content = data["choices"][0]["message"]["content"]
         return _parse_llm_content(content, texts, sentence_mode)
     except Exception as e:
-        print(f"[Anima] LLM翻译异常: {e}")
+        print(f"[Anima] LLM翻訳エラー: {e}")
         return {}
 
 

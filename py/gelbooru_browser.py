@@ -706,7 +706,7 @@ def _ensure_cn_index(force_reload=False):
 
     _CN_INDEX_LOADED = True
     total = sum(len(v) for v in _CN_INDEX.values())
-    print(f"[Gelbooru] 中文索引就绪: {len(_CN_INDEX)} 词条, {total} 标签, {len(_CHAR_INDEX)} 汉字")
+    print(f"[Gelbooru] 中国語検索インデックス準備完了: {len(_CN_INDEX)} 項目、{total} タグ、{len(_CHAR_INDEX)} 漢字")
 
 _GEL_KEYS = None
 _GEL_KEYS_N = -1
@@ -837,19 +837,19 @@ class GelbooruBrowser:
     def _download_url(self, url):
         """下载图片URL并返回tensor"""
         try:
-            print(f"[Gelbooru] 下载图片: {url[:80]}...")
+            print(f"[Gelbooru] 画像をダウンロード中: {url[:80]}...")
             from .security_policy import require_https
             resp = requests.get(require_https(url), allow_redirects=False, headers={
                 "User-Agent": "Gelbooru-Gallery/1.0",
                 "Referer": "https://gelbooru.com/",
             }, timeout=30)
-            print(f"[Gelbooru] 下载响应: {resp.status_code}, size={len(resp.content)}")
+            print(f"[Gelbooru] ダウンロード応答: {resp.status_code}, size={len(resp.content)}")
             if resp.status_code == 200:
                 img = Image.open(BytesIO(resp.content)).convert("RGB")
                 img_np = np.array(img).astype(np.float32) / 255.0
                 return torch.from_numpy(img_np).unsqueeze(0)
         except Exception as e:
-            print(f"[Gelbooru] 下载失败: {e}")
+            print(f"[Gelbooru] ダウンロードに失敗: {e}")
         return torch.zeros(1, 64, 64, 3)
 
     def browse(self, selection_data="", search_tags="", rating_filter="",
@@ -900,7 +900,7 @@ class GelbooruBrowser:
         _fusion_has_posts = any(isinstance(v, list) and len(v) > 0 for v in fusion_data.values()) if fusion_data else False
         if fusion_data and _fusion_has_posts:
             slot_counts = {k: len(v) if isinstance(v, list) else 0 for k, v in fusion_data.items()}
-            print(f"[Gelbooru] 融合模式: {slot_counts}")
+            print(f"[Gelbooru] 融合モード: {slot_counts}")
             if slot_counts:
                 first_post = None
                 for sk in ("1","2","3"):
@@ -908,7 +908,7 @@ class GelbooruBrowser:
                     if posts and isinstance(posts,list) and posts:
                         first_post = posts[0]
                         break
-                print(f"[Gelbooru] 首帖数据: {repr(first_post)[:200] if first_post else 'None'}")
+                print(f"[Gelbooru] 先頭投稿データ: {repr(first_post)[:200] if first_post else 'None'}")
         if fusion_data and _fusion_has_posts:
             # 确定展示图片：优先级 1 > 2 > 3，每槽取第一张
             display_post = None
@@ -1023,12 +1023,12 @@ class GelbooruBrowser:
                     multi_mode = True
                     post_ids = [int(pid) for pid in sel.get("ids", [])]
                     merged_tags_str = sel.get("merged_tags", "")
-                    print(f"[Gelbooru] 多选模式 ids={post_ids[:5]} merged_tags={repr(merged_tags_str)[:100]}")
+                    print(f"[Gelbooru] 複数選択: ids={post_ids[:5]} merged_tags={repr(merged_tags_str)[:100]}")
                 elif isinstance(sel, list):
                     post_ids = [int(s.get("id", 0)) if isinstance(s, dict) else int(s) for s in sel]
                 elif isinstance(sel, dict):
                     post_ids = [int(sel.get("id", 0))]
-                    print(f"[Gelbooru] 单选模式 id={post_ids} has_tags={bool(sel.get('tags'))} has_groups={bool(sel.get('groups'))} url={repr(sel.get('sample_url') or sel.get('file_url'))[:80]}")
+                    print(f"[Gelbooru] 単一選択 id={post_ids} has_tags={bool(sel.get('tags'))} has_groups={bool(sel.get('groups'))} url={repr(sel.get('sample_url') or sel.get('file_url'))[:80]}")
                 elif isinstance(sel, (int, str)):
                     post_ids = [int(sel)]
             except (json.JSONDecodeError, ValueError, TypeError):
@@ -1149,7 +1149,7 @@ class GelbooruBrowser:
             
             # 中速路径：无预缓存分组，但有tags字符串，用本地数据库分类（不调API）
             if isinstance(sel, dict) and sel.get("tags"):
-                print(f"[Gelbooru] 中速路径 tags={repr(sel.get('tags'))[:100]}")
+                print(f"[Gelbooru] 選択済みタグを使用: tags={repr(sel.get('tags'))[:100]}")
                 tag_list = [t.strip() for t in sel["tags"].replace(",", " ").split() if t.strip()]
                 tag_list = [t for t in tag_list if t.lower() not in blacklist_set]
                 if tag_list:
@@ -1952,7 +1952,7 @@ def register_routes():
             headers={"Content-Disposition": "attachment; filename=danbooru_anima_export.json"}
         )
 
-    print("[Gelbooru] API 路由已注册")
+    print("[Gelbooru] APIルートを登録しました")
 
 
 # ── 节点映射 ─────────────────────────────────────────

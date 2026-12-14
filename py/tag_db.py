@@ -68,7 +68,7 @@ def _load_csv(path: str) -> tuple[dict[str, int], dict[str, str]] | None:
         except (UnicodeDecodeError, UnicodeError):
             continue
     if _encoding is None:
-        print(f"[tag_db] 无法解码标签数据库: {path}")
+        print(f"[tag_db] タグDBをデコードできません: {path}")
         return None
 
     try:
@@ -87,10 +87,10 @@ def _load_csv(path: str) -> tuple[dict[str, int], dict[str, str]] | None:
                 if cn:
                     cn_map[name] = cn
                 row_count += 1
-        print(f"[tag_db] 加载完成 ({os.path.basename(path)}): {row_count} 条")
+        print(f"[tag_db] 読み込み完了 ({os.path.basename(path)}): {row_count} 件")
         return db, cn_map
     except Exception as e:
-        print(f"[tag_db] 加载失败 ({os.path.basename(path)}): {e}")
+        print(f"[tag_db] 読み込みに失敗 ({os.path.basename(path)}): {e}")
         return None
 
 
@@ -107,7 +107,7 @@ def load_db(source: str = "danbooru") -> dict[str, int] | None:
         {tag_name: category_id} 字典，或 None
     """
     if source not in DB_SOURCES:
-        print(f"[tag_db] 未知数据源: {source}")
+        print(f"[tag_db] 不明なデータソース: {source}")
         return None
 
     with _db_lock:
@@ -236,19 +236,19 @@ def download_db(source: str = "danbooru", path: str = None, progress_callback=No
 
     cfg = DB_SOURCES.get(source)
     if not cfg:
-        print(f"[tag_db] 未知数据源: {source}")
+        print(f"[tag_db] 不明なデータソース: {source}")
         return False
 
     url = cfg.get("download_url", "")
     if not url:
-        print(f"[tag_db] 数据源 '{source}' 不支持自动下载，请手动放置 CSV")
+        print(f"[tag_db] データソース '{source}' は自動取得に非対応です。CSVを手動配置してください")
         return False
 
     if path is None:
         path = cfg["path"]
 
     try:
-        print(f"[tag_db] 正在下载 {cfg['label']} 标签数据库...")
+        print(f"[tag_db] {cfg['label']} のタグDBを取得中...")
         resp = requests.get(url, stream=True, timeout=60)
         resp.raise_for_status()
 
@@ -262,7 +262,7 @@ def download_db(source: str = "danbooru", path: str = None, progress_callback=No
                 if progress_callback:
                     progress_callback(downloaded, total)
 
-        print(f"[tag_db] 下载完成: {path} ({downloaded} bytes)")
+        print(f"[tag_db] ダウンロード完了: {path} ({downloaded} bytes)")
         # 清除缓存，下次访问时重新加载
         with _db_lock:
             _dbs.pop(source, None)
@@ -270,5 +270,5 @@ def download_db(source: str = "danbooru", path: str = None, progress_callback=No
         return True
 
     except Exception as e:
-        print(f"[tag_db] 下载失败: {e}")
+        print(f"[tag_db] ダウンロードに失敗: {e}")
         return False

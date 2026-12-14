@@ -236,7 +236,7 @@ def search_posts(tags: list[str] | str,
         # 正文却是纯文本/HTML 而不是 JSON。直接解析会变成空列表，前端显示没有结果。
         raw = resp.text or ""
         if raw.lstrip()[:1] not in ("{", "["):
-            print(f"[GelbooruAPI] dapi 深页不是 JSON，改走网页列表 page={page}")
+            print(f"[GelbooruAPI] DAPIの応答がJSONではないためWeb検索に切替 page={page}")
             return search_posts_web(tag_str, page=page, limit=limit, out=out)
         try:
             data = resp.json()
@@ -255,13 +255,13 @@ def search_posts(tags: list[str] | str,
                 posts = [posts]  # 单帖时 API 返回 dict 而非 list
             return posts
         except Exception as e:
-            print(f"[GelbooruAPI] 解析搜索结果失败: {e}，改走网页列表")
+            print(f"[GelbooruAPI] 検索結果の解析に失敗: {e}、Web検索に切替")
             return search_posts_web(tag_str, page=page, limit=limit, out=out)
     elif resp.status_code == 401:
-        print("[GelbooruAPI] API 认证失败 (401)，请检查 api_key 和 user_id")
+        print("[GelbooruAPI] API認証に失敗 (401)、api_key と user_id を確認してください")
         return []
     else:
-        print(f"[GelbooruAPI] 搜索失败: HTTP {resp.status_code}")
+        print(f"[GelbooruAPI] 検索に失敗: HTTP {resp.status_code}")
         return []
 
 
@@ -273,7 +273,7 @@ def search_posts_web(tag_str: str, page: int = 0, limit: int = 20, out: dict | N
         resp = _request("GET", url, params=params)
         print(f"[GelbooruAPI] web page={page} pid={int(page)*42}")
         if resp.status_code != 200:
-            print(f"[GelbooruAPI] 网页搜索失败: HTTP {resp.status_code}")
+            print(f"[GelbooruAPI] Web検索に失敗: HTTP {resp.status_code}")
             return []
         html = resp.text
         posts = []
@@ -341,7 +341,7 @@ def search_posts_web(tag_str: str, page: int = 0, limit: int = 20, out: dict | N
             out["total"] = pages * 42 if pages else 0
         return posts
     except Exception as e:
-        print(f"[GelbooruAPI] 网页搜索失败: {e}")
+        print(f"[GelbooruAPI] Web検索に失敗: {e}")
         return []
 
 
@@ -385,11 +385,11 @@ def get_post(post_id: int) -> dict | None:
                 _cache_set(cache_key, posts)
                 return posts
         except Exception as e:
-            print(f"[GelbooruAPI] 解析帖子详情失败: {e}")
+            print(f"[GelbooruAPI] 投稿詳細の解析に失敗: {e}")
     elif resp.status_code == 401:
-        print("[GelbooruAPI] API 认证失败 (401)")
+        print("[GelbooruAPI] API 認証に失敗 (401)")
     else:
-        print(f"[GelbooruAPI] 获取帖子失败: HTTP {resp.status_code}")
+        print(f"[GelbooruAPI] 投稿取得に失敗: HTTP {resp.status_code}")
 
     return None
 
@@ -460,12 +460,12 @@ def get_tags_batch(tag_names: list[str]) -> dict[str, int]:
                     api_results[name] = cat
                     _cache_set(f"cat:{name}", cat)
             elif resp.status_code == 401:
-                print("[GelbooruAPI] Tag API 认证失败 (401)")
+                print("[GelbooruAPI] Tag API 認証に失敗 (401)")
                 break
             else:
-                print(f"[GelbooruAPI] Tag API 返回 {resp.status_code}")
+                print(f"[GelbooruAPI] Tag API 応答 {resp.status_code}")
         except Exception as e:
-            print(f"[GelbooruAPI] Tag API 请求失败: {e}")
+            print(f"[GelbooruAPI] Tag API リクエストに失敗: {e}")
 
     # 未返回结果的 tag 默认 general=0
     for tag in remaining:
@@ -493,4 +493,4 @@ def get_post_tags(post_id: int) -> list[str]:
 
 # ── 初始化提示 ──────────────────────────────────────────
 
-print("[GelbooruAPI] 模块已加载 (需调用 set_credentials(api_key, user_id) 设置认证)")
+print("[GelbooruAPI] モジュールを読み込みました（認証設定: set_credentials(api_key, user_id)）")

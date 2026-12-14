@@ -721,7 +721,7 @@ def _refresh_clearance():
     proxy = _proxy_server()
     if proxy:
         args.insert(-1, "--proxy-server=" + proxy)
-    print("[DanbooruAnima] Cloudflare 拦住了请求，正在打开 Chrome 让用户通过验证…")
+    print("[DanbooruAnima] Cloudflare認証が必要なため、Chromeを開きます…")
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = 5
@@ -782,7 +782,7 @@ def _refresh_clearance():
     if not ua:
         ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
     _save_store(ua, cookies, _impersonate_for_ua(ua))
-    print("[DanbooruAnima] Cloudflare 验证已通过")
+    print("[DanbooruAnima] Cloudflare認証が完了しました")
 
 
 class _BridgeResponse:

@@ -64,7 +64,7 @@ def _start_init():
     def _init_worker():
         global _engine_ready, _engine_error, _engine_init_started
         try:
-            print("[vec_search] 开始后台初始化 E5-Small 引擎...")
+            print("[vec_search] E5-Smallエンジンをバックグラウンドで初期化中...")
             tagger = DanbooruTagger.get_instance()
             with _engine_lock:
                 _engine_ready = tagger.is_loaded
@@ -75,7 +75,7 @@ def _start_init():
             DanbooruTagger._instance = None
             with _engine_lock:
                 _engine_error = str(e)
-            print(f"[vec_search] 引擎初始化失败: {e}")
+            print(f"[vec_search] エンジンの初期化に失敗: {e}")
 
     t = threading.Thread(target=_init_worker, daemon=True)
     t.start()
@@ -199,4 +199,4 @@ def register_routes():
             "category_name": cat_names.get(cat) if cat is not None else None,
         })
 
-    print("[vec_search] 语义搜索路由已注册")
+    print("[vec_search] 意味検索ルートを登録しました")

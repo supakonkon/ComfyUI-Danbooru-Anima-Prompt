@@ -280,12 +280,12 @@ class DanbooruTagger:
         # 1) 加载或下载 / 构建 embedding 缓存
         update_progress('model', 2, '准备加载 E5-Small 模型...')
         if self._cache_exists():
-            print(f"[E5-Small] 加载 embedding 缓存...")
+            print(f"[E5-Small] embeddingキャッシュを読み込み中...")
             update_progress('cache', 5, '加载 embedding 缓存...')
             self._load_from_cache()
             need_build = False
         else:
-            print(f"[E5-Small] 未找到本地缓存，开始构建（约 20-40 秒）...")
+            print(f"[E5-Small] ローカルキャッシュがないため構築を開始（約20～40秒）...")
             need_build = True
 
         # 2) 加载模型（即使命中缓存也需要，用于编码查询）
@@ -297,7 +297,7 @@ class DanbooruTagger:
             dev = self.model.device
             self.emb_en = self.emb_en.to(dev)
             self.emb_cn = self.emb_cn.to(dev)
-            print(f"[E5-Small] 矩阵已移到 {dev}")
+            print(f"[E5-Small] 行列を移動: {dev}")
 
         if need_build:
             update_progress('embeddings', 35, '构建标签嵌入向量（约 1~2 分钟）...')
@@ -313,30 +313,30 @@ class DanbooruTagger:
 
         self.is_loaded = True
         update_progress('ready', 100, '就绪')
-        print(f"[E5-Small] 引擎就绪，耗时 {time.time() - t0:.1f}s")
+        print(f"[E5-Small] エンジン準備完了、所要時間 {time.time() - t0:.1f}s")
 
     def _load_model(self) -> None:
         """加载 SentenceTransformer 模型。"""
         if self.model is not None:
             return
         if not HAS_SENTENCE_TRANSFORMERS:
-            print("[E5-Small] sentence-transformers 未安装！请执行: pip install sentence-transformers")
+            print("[E5-Small] sentence-transformersが未インストールです。実行: pip install sentence-transformers")
             return
 
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
-        print(f"[E5-Small] 加载模型 {MODEL_ID} (device={device})...")
+        print(f"[E5-Small] モデルを読み込み中 {MODEL_ID} (device={device})...")
         t0 = time.time()
 
         # 优先使用插件目录下的本地模型
         if _LOCAL_MODEL_DIR.is_dir() and (_LOCAL_MODEL_DIR / "config.json").is_file():
             model_src = str(_LOCAL_MODEL_DIR)
-            print(f"[E5-Small] 使用本地模型: {_LOCAL_MODEL_DIR}")
+            print(f"[E5-Small] ローカルモデルを使用: {_LOCAL_MODEL_DIR}")
         else:
             model_src = MODEL_ID
             update_progress('model', 15, '正在下载 E5-Small 模型（首次约 30 秒-1 分钟）...')
-            print(f"[E5-Small] 在线加载模型: {MODEL_ID}")
-            print(f"[E5-Small] 如需离线，将模型下载到: {_LOCAL_MODEL_DIR}")
-            print(f"[E5-Small] 下载地址: https://huggingface.co/intfloat/multilingual-e5-small")
+            print(f"[E5-Small] オンラインでモデルを読み込み中: {MODEL_ID}")
+            print(f"[E5-Small] オフライン利用時のモデル保存先: {_LOCAL_MODEL_DIR}")
+            print(f"[E5-Small] ダウンロード先: https://huggingface.co/intfloat/multilingual-e5-small")
 
         self.model = SentenceTransformer(
             model_src,
@@ -344,16 +344,16 @@ class DanbooruTagger:
             trust_remote_code=False,
         )
         update_progress('model', 30, '模型加载完成')
-        print(f"[E5-Small] 模型加载完成，耗时 {time.time() - t0:.1f}s")
+        print(f"[E5-Small] モデル読み込み完了、所要時間 {time.time() - t0:.1f}s")
 
         # 从 HuggingFace 加载后，保存一份到插件本地目录（方便离线/查看）
         if model_src == MODEL_ID:
             try:
                 _LOCAL_MODEL_DIR.mkdir(parents=True, exist_ok=True)
                 self.model.save_pretrained(str(_LOCAL_MODEL_DIR))
-                print(f"[E5-Small] 模型已保存到本地: {_LOCAL_MODEL_DIR}")
+                print(f"[E5-Small] モデルをローカルに保存しました: {_LOCAL_MODEL_DIR}")
             except Exception as e:
-                print(f"[E5-Small] 保存本地模型失败（非致命）: {e}")
+                print(f"[E5-Small] モデルのローカル保存に失敗（処理は継続）: {e}")
 
     def _encode(self, text: str) -> torch.Tensor | None:
         """编码单条文本为向量。"""
@@ -398,7 +398,7 @@ class DanbooruTagger:
         src = _EMBEDDING_DIR / "danbooru_multiview_embeddings.safetensors"
         if not src.is_file():
             return
-        print(f"[E5-Small]  转换缓存格式...")
+        print(f"[E5-Small]  キャッシュ形式を変換中...")
         try:
             from safetensors import safe_open
             from safetensors.torch import save_file
@@ -422,9 +422,9 @@ class DanbooruTagger:
             # 删除原始大文件
             src.unlink()
             meta_src.unlink()
-            print(f"[E5-Small]  转换完成")
+            print(f"[E5-Small]  変換完了")
         except Exception as e:
-            print(f"[E5-Small]  转换失败: {e}")
+            print(f"[E5-Small]  変換に失敗: {e}")
             # 清理失败的文件
             for p in _CACHE_FILES.values():
                 if p.is_file():
@@ -437,7 +437,7 @@ class DanbooruTagger:
         if not self.csv_path.is_file():
             raise FileNotFoundError(f"CSV 文件不存在: {self.csv_path}")
 
-        print(f"[E5-Small] 读取标签数据: {self.csv_path.name}...")
+        print(f"[E5-Small] タグデータを読み込み中: {self.csv_path.name}...")
         # 自动检测编码（兼容 GBK/UTF-8）
         _csv_encodings = ["utf-8-sig", "utf-8", "gbk", "gb2312", "gb18030", "latin-1"]
         _csv_encoding = "utf-8-sig"
@@ -449,7 +449,7 @@ class DanbooruTagger:
                 break
             except (UnicodeDecodeError, UnicodeError):
                 continue
-        print(f"[E5-Small] CSV 编码: {_csv_encoding}")
+        print(f"[E5-Small] CSV文字コード: {_csv_encoding}")
         rows = []
         with self.csv_path.open("r", encoding=_csv_encoding) as f:
             reader = csv.DictReader(f)
@@ -462,15 +462,15 @@ class DanbooruTagger:
                     "category": int(row.get("category", 0) or 0),
                     "nsfw": int(row.get("nsfw", 0) or 0),
                 })
-        print(f"[E5-Small] 共 {len(rows)} 个标签")
+        print(f"[E5-Small] タグ合計 {len(rows)} 件")
 
         # 提取两路文本（跳过 wiki，编码太慢且权重低）
         en_texts = [r["name"] for r in rows]
         cn_texts = [r["cn_name"].split(",")[0].strip() if r["cn_name"] else r["name"] for r in rows]
 
-        print(f"[E5-Small] 编码英文名...")
+        print(f"[E5-Small] 英語名をエンコード中...")
         emb_en = self._batch_encode(en_texts)
-        print(f"[E5-Small] 编码中文名...")
+        print(f"[E5-Small] 中国語名をエンコード中...")
         emb_cn = self._batch_encode(cn_texts)
 
         # L2 归一化（方便后续 matmul 得到 cosine sim）
@@ -478,7 +478,7 @@ class DanbooruTagger:
         self.emb_en = torch.nn.functional.normalize(emb_en, p=2, dim=1).to(dev)
         self.emb_cn = torch.nn.functional.normalize(emb_cn, p=2, dim=1).to(dev)
         self.emb_wiki = None
-        print(f"[E5-Small] 矩阵已移到 {dev}")
+        print(f"[E5-Small] 行列を移動: {dev}")
 
         # 保存缓存
         self._save_cache(rows)
@@ -492,7 +492,7 @@ class DanbooruTagger:
     def _save_cache(self, rows: list[dict]) -> None:
         """保存 embedding 缓存到磁盘。"""
         _EMBEDDING_DIR.mkdir(parents=True, exist_ok=True)
-        print(f"[E5-Small] 保存缓存到 {_EMBEDDING_DIR}...")
+        print(f"[E5-Small] キャッシュを保存中: {_EMBEDDING_DIR}...")
 
         if HAS_SAFETENSORS:
             st_save({"emb_en": self.emb_en}, str(_CACHE_FILES["emb_en"]))
@@ -518,7 +518,7 @@ class DanbooruTagger:
                 "layers": ["en", "cn", "wiki"],
             }, f, ensure_ascii=False)
 
-        print(f"[E5-Small] 缓存保存完成")
+        print(f"[E5-Small] キャッシュ保存完了")
 
     def _load_from_cache(self) -> None:
         """从磁盘加载 embedding 缓存。"""
@@ -529,7 +529,7 @@ class DanbooruTagger:
                 return st_load(str(path))[list(st_load(str(path)).keys())[0]]
             return torch.load(str(path), map_location="cpu", weights_only=True)
 
-        print(f"[E5-Small] 加载 embedding 矩阵...")
+        print(f"[E5-Small] embedding行列を読み込み中...")
         self.emb_en = _load_tensor(_CACHE_FILES["emb_en"])
         self.emb_cn = _load_tensor(_CACHE_FILES["emb_cn"])
         self.emb_wiki = None
@@ -542,14 +542,14 @@ class DanbooruTagger:
         else:
             raise FileNotFoundError("metadata 缓存文件不存在")
 
-        print(f"[E5-Small] 矩阵加载完成: {self.emb_en.shape[0]} 标签 × {self.emb_en.shape[1]} 维")
+        print(f"[E5-Small] 行列読み込み完了: {self.emb_en.shape[0]} タグ × {self.emb_en.shape[1]} 次元")
 
         # 移到模型设备（避免 CPU/GPU 不匹配）
         if self.model is not None:
             dev = self.model.device
             self.emb_en = self.emb_en.to(dev)
             self.emb_cn = self.emb_cn.to(dev)
-            print(f"[E5-Small] 矩阵已移到 {dev}")
+            print(f"[E5-Small] 行列を移動: {dev}")
 
     def _df_from_rows(self, rows: list[dict] | None) -> None:
         """无需 pandas 时用简单 dict 模拟 DataFrame"""

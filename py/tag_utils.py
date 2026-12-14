@@ -216,7 +216,7 @@ def search_posts(tags, page=1, limit=20, rating=None, order=None, before_id=None
         data = resp.json()
         if isinstance(data, list):
             return data
-        print(f"[DanbooruAnima] search_posts 非列表 JSON tags={params.get('tags')!r} body={str(data)[:200]}")
+        print(f"[DanbooruAnima] search_posts: 予期しないJSON形式（リスト以外） tags={params.get('tags')!r} body={str(data)[:200]}")
         return []
     print(f"[DanbooruAnima] search_posts HTTP {resp.status_code} tags={params.get('tags')!r}")
     return []
@@ -256,13 +256,13 @@ def get_post_detail(post_id):
     try:
         resp = _request("GET", url)
     except requests.exceptions.RequestException as e:
-        print(f"[DanbooruAnima] get_post_detail({post_id}) 网络失败: {e}")
+        print(f"[DanbooruAnima] get_post_detail({post_id}) 通信に失敗: {e}")
         return None
     if resp.status_code == 200:
         data = resp.json()
         _cache_set(cache_key, data)
         return data
-    print(f"[DanbooruAnima] get_post_detail({post_id}) 失败: HTTP {resp.status_code}")
+    print(f"[DanbooruAnima] get_post_detail({post_id}) 取得に失敗: HTTP {resp.status_code}")
     return None
 
 
@@ -293,7 +293,7 @@ def get_tag_categories_batch(tag_names, use_local_db=True):
                 if not remaining:
                     return local_hits
         except Exception as e:
-            print(f"[DanbooruAnima] 本地数据库查询失败，降级到 API: {e}")
+            print(f"[DanbooruAnima] ローカルDB検索に失敗したためAPIへ切替: {e}")
 
     # ── 第 2 步：查内存缓存（只查 remaining） ──
     cache_hits = {}
@@ -332,7 +332,7 @@ def get_tag_categories_batch(tag_names, use_local_db=True):
             if cat is not None:
                 _cache_set(f"cat:{name}", cat)
     except Exception as e:
-        print(f"[DanbooruAnima] API 分类查询失败: {e}")
+        print(f"[DanbooruAnima] APIによるタグ分類の取得に失敗: {e}")
         # API 失败时，标记所有剩余标签为待语义推断
         for name in still_remaining:
             api_result[name] = None

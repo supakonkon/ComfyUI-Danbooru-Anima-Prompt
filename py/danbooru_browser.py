@@ -467,10 +467,10 @@ def _ensure_cn_index(force_reload=False):
                         _add_cn(cn_part, en_tag, 2)
                     loaded += 1
             if loaded:
-                print(f"[DanbooruAnima] tags_enhanced.csv 中文名加载完成: {loaded} 条")
+                print(f"[DanbooruAnima] tags_enhanced.csv の中国語名を読み込みました: {loaded} 件")
             break  # 找到第一个有效文件后退出
         except Exception as e:
-            print(f"[DanbooruAnima] 加载 tags_enhanced.csv 中文名失败: {e}")
+            print(f"[DanbooruAnima] tags_enhanced.csv の中国語名の読み込みに失敗: {e}")
             continue
 
     # 读持久化的英→中映射（保存的是正确的 cn_name，不是搜索词）
@@ -526,7 +526,7 @@ def _ensure_cn_index(force_reload=False):
             if '\u4e00' <= ch <= '\u9fff':
                 _CHAR_INDEX.setdefault(ch, set()).add(cn_name)
 
-    print(f"[DanbooruAnima] 中文索引就绪: {len(_CN_INDEX)} 词条, {total} 标签, {len(_CHAR_INDEX)} 汉字, 来源={src_dir or '无'}")
+    print(f"[DanbooruAnima] 中国語検索インデックス準備完了: {len(_CN_INDEX)} 項目、{total} タグ、{len(_CHAR_INDEX)} 漢字、参照元={src_dir or 'なし'}")
 
 _TAG_KEYS = None
 _TAG_CN = None
@@ -813,7 +813,7 @@ def _get_post_cached(post_id):
     try:
         data = get_post_detail(post_id)
     except Exception as e:
-        print(f"[DanbooruAnima] get_post_detail({post_id}) 异常: {e}")
+        print(f"[DanbooruAnima] get_post_detail({post_id}) エラー: {e}")
         return None
     if data:
         with _post_cache_lock:
@@ -1067,7 +1067,7 @@ def register_routes():
                 hit_posts = ((cached.get("data") or {}).get("posts") or [])
                 # 有总数却缓存了空列表：多半是上次超时/500，不能接着骗「没有结果」
                 if hit_posts or total <= 0:
-                    print(f"[DanbooruAnima] 搜索命中缓存: '{tags}'")
+                    print(f"[DanbooruAnima] 検索キャッシュにヒット: '{tags}'")
                     try:
                         _seed_posts_from_simplified(hit_posts)
                     except Exception:
@@ -1078,7 +1078,7 @@ def register_routes():
                     hit["tail"] = tail
                     return web.json_response(hit)
 
-            print(f"[DanbooruAnima] 搜索: tags='{tags}' page={page} limit={limit} before_id={before_id} before_score={before_score} tail={tail}")
+            print(f"[DanbooruAnima] 検索: tags='{tags}' page={page} limit={limit} before_id={before_id} before_score={before_score} tail={tail}")
 
             def _search_blocking():
                 return search_posts(tags, page, limit, rating, order, before_id=before_id, before_score=before_score)
@@ -1143,11 +1143,11 @@ def register_routes():
                         del _search_cache[k]
             else:
                 _search_cache.pop(ck, None)
-            print(f"[DanbooruAnima] 搜索返回 {len(simplified)} 条结果 total={total} pages={pages}")
+            print(f"[DanbooruAnima] 検索結果: {len(simplified)} 件 total={total} pages={pages}")
             return web.json_response(resp_data)
         except Exception as e:
             import traceback
-            print(f"[DanbooruAnima] 搜索失败: {e}\n{traceback.format_exc()}")
+            print(f"[DanbooruAnima] 検索に失敗: {e}\n{traceback.format_exc()}")
             return web.json_response({"success": False, "error": str(e)}, status=500)
 
     @PromptServer.instance.routes.get("/danbooru_anima/refresh_index")
@@ -1239,14 +1239,14 @@ def register_routes():
         """获取帖子详情（含完整标签和 category，带缓存）"""
         try:
             post_id = _norm_pid(request.match_info.get("post_id"))
-            print(f"[DanbooruAnima] 获取帖子详情: post_id={post_id}")
+            print(f"[DanbooruAnima] 投稿詳細を取得: post_id={post_id}")
             post = _get_post_cached(post_id)
             if not post:
                 return web.json_response({"success": False, "error": "帖子不存在"}, status=404)
 
             tag_string = post.get("tag_string", "")
             tags = [t.strip() for t in tag_string.split() if t.strip()]
-            print(f"[DanbooruAnima] 帖子 {post_id} 有 {len(tags)} 个标签")
+            print(f"[DanbooruAnima] 投稿 {post_id}: タグ {len(tags)} 件")
 
             # 中文翻译
             _ensure_cn_index()
@@ -1305,7 +1305,7 @@ def register_routes():
             })
         except Exception as e:
             import traceback
-            print(f"[DanbooruAnima] 获取帖子详情失败: {e}\n{traceback.format_exc()}")
+            print(f"[DanbooruAnima] 投稿詳細の取得に失敗: {e}\n{traceback.format_exc()}")
             return web.json_response({"success": False, "error": str(e)}, status=500)
 
     @PromptServer.instance.routes.get("/danbooru_anima/translate_post/{post_id}")
@@ -1326,7 +1326,7 @@ def register_routes():
             return web.json_response({"success": True, "translations": translations, "total_tags": len(tags), "translated": len(translations)})
         except Exception as e:
             import traceback
-            print(f"[DanbooruAnima] translate_post 异常: {e}\n{traceback.format_exc()}")
+            print(f"[DanbooruAnima] translate_post エラー: {e}\n{traceback.format_exc()}")
             return web.json_response({"success": False, "error": str(e)}, status=500)
     
     @PromptServer.instance.routes.get("/danbooru_anima/diag_index")
@@ -1656,11 +1656,11 @@ def register_routes():
             # 更新全局变量，让当前进程生效
             global _COMFY_LANG
             _COMFY_LANG = lang
-            print(f"[DanbooruAnima] 语言已更新: {lang}")
+            print(f"[DanbooruAnima] 言語設定を更新: {lang}")
             return web.json_response({"success": True, "language": lang})
         except Exception as e:
             import traceback
-            print(f"[DanbooruAnima] set_language 异常: {e}\n{traceback.format_exc()}")
+            print(f"[DanbooruAnima] set_language エラー: {e}\n{traceback.format_exc()}")
             return web.json_response({"success": False, "error": str(e)}, status=500)
 
     @PromptServer.instance.routes.get("/danbooru_anima/settings")
@@ -1783,7 +1783,7 @@ def register_routes():
             return web.Response(text=body, content_type="application/json")
         except Exception as e:
             import traceback
-            print("[DanbooruAnima] GET /favorites 失败: %s\n%s" % (e, traceback.format_exc()))
+            print("[DanbooruAnima] GET /favorites に失敗: %s\n%s" % (e, traceback.format_exc()))
             return web.json_response({"success": False, "error": str(e)}, status=500)
 
     @PromptServer.instance.routes.post("/danbooru_anima/favorites/add")
@@ -2168,20 +2168,20 @@ def register_routes():
             csv_url = "https://raw.githubusercontent.com/SuzumiyaAkizuki/DanbooruSearchOnline/main/origin_database/tags_enhanced.csv"
 
             # 下载新 CSV
-            print(f"[DanbooruAnima] 下载最新标签数据库...")
+            print(f"[DanbooruAnima] 最新のタグデータベースを取得中...")
             resp = requests.get(csv_url, timeout=30)
             if resp.status_code != 200:
                 return web.json_response({"success": False, "error": f"下载失败: HTTP {resp.status_code}"})
 
             with open(csv_path, "wb") as f:
                 f.write(resp.content)
-            print(f"[DanbooruAnima] 标签数据库已更新 ({len(resp.content)/1024/1024:.1f} MB)")
+            print(f"[DanbooruAnima] タグデータベースを更新しました ({len(resp.content)/1024/1024:.1f} MB)")
 
             # 删除旧缓存，触发重建
             cache_dir = os.path.join(os.path.dirname(__file__), "tags_embedding")
             if os.path.isdir(cache_dir):
                 shutil.rmtree(cache_dir)
-                print(f"[DanbooruAnima] 旧缓存已删除")
+                print(f"[DanbooruAnima] 旧キャッシュを削除しました")
 
             # 重置语义引擎的错误状态，下次请求自动重建
             try:
@@ -2193,7 +2193,7 @@ def register_routes():
             return web.json_response({"success": True, "message": "标签数据库已更新，缓存已清除，下次搜索将自动重建"})
         except Exception as e:
             import traceback
-            print(f"[DanbooruAnima] 更新失败: {e}\n{traceback.format_exc()}")
+            print(f"[DanbooruAnima] 更新に失敗: {e}\n{traceback.format_exc()}")
             return web.json_response({"success": False, "error": str(e)}, status=500)
 
 
@@ -2207,11 +2207,11 @@ register_routes()
 try:
     from .vec_search import register_routes as register_vec_routes
     register_vec_routes()
-    print("[DanbooruAnima] 语义搜索路由已注册")
+    print("[DanbooruAnima] 意味検索ルートを登録しました")
 except ImportError:
-    print("[DanbooruAnima] vec_search 未加载（可能缺少依赖）")
+    print("[DanbooruAnima] vec_search 未読み込み（依存関係を確認してください）")
 except Exception as e:
-    print(f"[DanbooruAnima] vec_search 路由注册失败: {e}")
+    print(f"[DanbooruAnima] vec_search ルートの登録に失敗: {e}")
 
 # ── 节点定义 ───────────────────────────────────────
 
@@ -2220,7 +2220,7 @@ from .ui_lang import detect_ui_lang, normalize_ui_lang
 _LANG_STORE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_lang_cache.json")
 
 _COMFY_LANG = detect_ui_lang(_LANG_STORE_PATH)
-print(f"[DanbooruAnima] 检测到 UI 语言: {_COMFY_LANG}")
+print(f"[DanbooruAnima] UI言語: {_COMFY_LANG}")
 
 # ── 标签类别翻译 ─────────────────────────────────────
 _TRANSLATIONS = {}
@@ -2229,11 +2229,11 @@ if os.path.isfile(_tl_path):
     try:
         with open(_tl_path, "r", encoding="utf-8") as f:
             _TRANSLATIONS = json.load(f)
-        print(f"[DanbooruAnima] 翻译字典已加载: {list(_TRANSLATIONS.keys())}")
+        print(f"[DanbooruAnima] 翻訳辞書を読み込みました: {list(_TRANSLATIONS.keys())}")
     except Exception as e:
-        print(f"[DanbooruAnima] 翻译字典加载失败: {e}")
+        print(f"[DanbooruAnima] 翻訳辞書の読み込みに失敗: {e}")
 else:
-    print(f"[DanbooruAnima] 翻译文件不存在: {_tl_path}")
+    print(f"[DanbooruAnima] 翻訳ファイルが見つかりません: {_tl_path}")
 
 def _tl(key):
     """Legacy helper. Port IDs stay Chinese; UI language is JS / locales."""
@@ -2375,7 +2375,7 @@ class DanbooruBrowser:
 
     def browse(self, selection_data="{}", exclude_tags="", node_settings="{}", **kwargs):
         """浏览器的核心方法——支持单选(post_id)、多选(selections)、分序号融合(_tag_fusion)"""
-        print(f"[DanbooruAnima] browse() 执行, selection_data='{selection_data[:120]}'")
+        print(f"[DanbooruAnima] 画像・タグ出力を実行, selection_data='{selection_data[:120]}'")
         blacklist_set = _get_blacklist_set()
 
         try:
@@ -2467,7 +2467,7 @@ class DanbooruBrowser:
             for k in result_groups:
                 out[k] = ", ".join(dict.fromkeys(result_groups[k]))
             out["unclassified"] = ", ".join(dict.fromkeys(_uncategorized))
-            print(f"[DanbooruAnima] 分序号融合输出: 1->{len(fusion_data.get('1',[]))}张 2->{len(fusion_data.get('2',[]))}张 3->{len(fusion_data.get('3',[]))}张")
+            print(f"[DanbooruAnima] グループ別の融合出力: 1={len(fusion_data.get('1',[]))}枚 2={len(fusion_data.get('2',[]))}枚 3={len(fusion_data.get('3',[]))}枚")
             return (img_out, out["all"], out["quality_meta"], out["count"],
                     out["character"], out["series"], out["artist"], out["general"], out["unclassified"])
 
@@ -2511,7 +2511,7 @@ class DanbooruBrowser:
             # 日志：对比合并前后的 tag 总数
             flat_counts = {k: sum(len(t) for t in all_groups[k]) for k in all_groups}
             dedup_counts = {k: len(set(t for img in all_groups[k] for t in img)) for k in all_groups}
-            print(f"[DanbooruAnima] 多选 merge_cfg={merge_cfg} (artist {flat_counts['artist']}→{dedup_counts['artist']})")
+            print(f"[DanbooruAnima] 複数選択: 統合設定={merge_cfg}（絵師タグ {flat_counts['artist']}→{dedup_counts['artist']}）")
             return (all_imgs, out["all"], out["quality_meta"], out["count"],
                     out["character"], out["series"], out["artist"], out["general"], "")
 
@@ -2532,7 +2532,7 @@ class DanbooruBrowser:
         cdn = post.get("large_file_url") or post.get("preview_file_url") or post.get("file_url") or ""
         if cdn:
             try:
-                print(f"[DanbooruAnima] 下载图片: {cdn[:60]}...")
+                print(f"[DanbooruAnima] 画像をダウンロード中: {cdn[:60]}...")
                 resp = _CDN_SESSION.get(cdn, timeout=5)
                 if resp.status_code == 200:
                     img = Image.open(BytesIO(resp.content)).convert("RGB")
@@ -2540,7 +2540,7 @@ class DanbooruBrowser:
             except Exception:
                 pass  # 快速失败
 
-        print("[DanbooruAnima] 下载失败，使用占位图")
+        print("[DanbooruAnima] 画像の取得に失敗したため代替画像を使用")
         return self._placeholder_image()
 
     def _placeholder_image(self):
