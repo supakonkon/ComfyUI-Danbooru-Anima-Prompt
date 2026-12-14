@@ -293,3 +293,141 @@ NODE_DISPLAY_NAME_MAPPINGS.update({
     "AnimaWiredCharaSnapRefs": "Chara SnapRefs (Wired)",
     "AnimaWiredStyleSnapRefs": "Style SnapRefs (Wired)",
 })
+
+# A preset is a typed pair, not two unrelated sockets on the final router.
+class AnimaCharaPreset:
+    CATEGORY = "Danbooru Anima"
+    FUNCTION = "pack"
+    RETURN_TYPES = ("ANIMA_CHARA_REF",)
+    RETURN_NAMES = ("Chara",)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "reference1": ("IMAGE",),
+            "character_prompt": ("STRING", {"default": "", "multiline": True}),
+            "outfit_prompt": ("STRING", {"default": "", "multiline": True}),
+        }, "optional": {"reference2": ("IMAGE",)}}
+
+    def pack(self, reference1, character_prompt="", outfit_prompt="", reference2=None):
+        return ((require_image(reference1, "Reference 1"),
+                 require_image(reference2, "Reference 2") if reference2 is not None else None,
+                 character_prompt, outfit_prompt),)
+
+
+class AnimaStylePreset:
+    CATEGORY = "Danbooru Anima"
+    FUNCTION = "pack"
+    RETURN_TYPES = ("ANIMA_STYLE_REF",)
+    RETURN_NAMES = ("Style",)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"reference1": ("IMAGE",)}, "optional": {"reference2": ("IMAGE",)}}
+
+    def pack(self, reference1, reference2=None):
+        return ((require_image(reference1, "Style 1"),
+                 require_image(reference2, "Style 2") if reference2 is not None else None),)
+
+
+class AnimaCharaPresetSwitch:
+    CATEGORY = "Danbooru Anima"
+    FUNCTION = "select"
+    RETURN_TYPES = ("ANIMA_CHARA_REF",)
+    RETURN_NAMES = ("Selected Chara",)
+    KEYS = ("Wild", "Chara1", "Chara2", "Chara3", "Chara4", "Chara5")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"choice": (list(CHARS), {"default": CHARS[0]})},
+                "optional": {k: ("ANIMA_CHARA_REF", {"lazy": True}) for k in cls.KEYS}}
+
+    def check_lazy_status(self, choice, **presets):
+        key = self.KEYS[CHARS.index(choice)]
+        return [key] if presets.get(key) is None else []
+
+    def select(self, choice, **presets):
+        key = self.KEYS[CHARS.index(choice)]
+        pair = presets.get(key)
+        if pair is None:
+            raise ValueError("Missing Chara preset: " + choice)
+        return (pair,)
+
+
+class AnimaCharaPairRouter:
+    CATEGORY = "Danbooru Anima"
+    FUNCTION = "route"
+    RETURN_TYPES = AnimaCharaSnapRefs.RETURN_TYPES
+    RETURN_NAMES = AnimaCharaSnapRefs.RETURN_NAMES
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"prompt": ("STRING", {"forceInput": True}),
+                             "include_outfit": ("BOOLEAN", {"default": True})},
+                "optional": {"A": ("ANIMA_CHARA_REF", {"lazy": True}),
+                             "B": ("ANIMA_CHARA_REF", {"lazy": True})}}
+
+    def check_lazy_status(self, prompt, include_outfit, A=None, B=None):
+        return (["A"] if A is None else []) + (["B"] if main_count(prompt) == 2 and B is None else [])
+
+    def route(self, prompt, include_outfit=True, A=None, B=None):
+        n = main_count(prompt)
+        if A is None or (n == 2 and B is None):
+            raise ValueError("Required character preset is missing")
+        used = (A, B) if n == 2 else (A,)
+        identity = append_tags("", *(p[2] for p in used))
+        outfit = append_tags("", *(p[3] for p in used)) if include_outfit else ""
+        return (require_image(A[0], "Character A"),
+                require_image(B[0] if n == 2 else A[1], "Character B / reference 2"),
+                n == 2, append_tags(prompt, identity, outfit), identity, outfit)
+
+
+class AnimaStylePresetSwitch:
+    CATEGORY = "Danbooru Anima"
+    FUNCTION = "route"
+    INPUT_IS_LIST = True
+    RETURN_TYPES = AnimaStyleSnapRefs.RETURN_TYPES
+    RETURN_NAMES = AnimaStyleSnapRefs.RETURN_NAMES
+    KEYS = ("Artist1", "Artist2", "Artist3", "Artist4", "Artist5")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "choice": (list(STYLES), {"default": STYLES[0]}),
+            "style_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05}),
+            "use_style2": ("BOOLEAN", {"default": False, "label_on": "Style2 ON", "label_off": "Style2 OFF"}),
+        }, "optional": {"Danbooru": ("IMAGE", {"lazy": True}),
+                         **{k: ("ANIMA_STYLE_REF", {"lazy": True}) for k in cls.KEYS}}}
+
+    def _selection(self, choice, style_strength):
+        index = STYLES.index(single(choice, "Style choice"))
+        strength = float(single(style_strength, "Style strength"))
+        if index == 0 or strength <= 0:
+            return None, 0.0
+        return ("Danbooru" if index == 1 else self.KEYS[index - 2]), strength
+
+    def check_lazy_status(self, choice, style_strength, use_style2, **presets):
+        key, _ = self._selection(choice, style_strength)
+        return [key] if key and missing(presets.get(key)) else []
+
+    def route(self, choice, style_strength, use_style2, **presets):
+        key, strength = self._selection(choice, style_strength)
+        if key is None:
+            return None, None, 0.0
+        ref = single(presets.get(key), key)
+        if key == "Danbooru":
+            return require_image(ref, key), None, strength
+        return (require_image(ref[0], key),
+                require_image(ref[1], key + " Style2") if single(use_style2, "Style2") else None,
+                strength)
+
+
+for _cls, _title in (
+    (AnimaCharaPreset, "Chara Reference Set"),
+    (AnimaStylePreset, "Style Reference Set"),
+    (AnimaCharaPresetSwitch, "Chara Preset Switch"),
+    (AnimaCharaPairRouter, "Chara SnapRefs"),
+    (AnimaStylePresetSwitch, "Style Preset Switch"),
+):
+    NODE_CLASS_MAPPINGS[_cls.__name__] = _cls
+    NODE_DISPLAY_NAME_MAPPINGS[_cls.__name__] = _title
