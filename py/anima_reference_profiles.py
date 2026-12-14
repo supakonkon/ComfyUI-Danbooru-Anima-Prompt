@@ -7,18 +7,22 @@ STYLES = ("指定なし", "Danbooru Direct", "絵師1", "絵師2", "絵師3", "�
 
 
 def main_count(prompt):
+    # Explicit count tags take precedence over generic crowd descriptions.
+    # SnapRef routes at most two reference subjects, not every person in frame.
     text = str(prompt or "").lower().replace("_", " ")
-    if re.search(r"\bmultiple\s+(?:girls|boys|others)\b", text):
-        raise ValueError("SnapRef reference routing supports one or two main characters.")
     counts = {"girl": 0, "boy": 0, "other": 0}
     for n, kind in re.findall(r"(?<!\w)(\d+)\s*(girls?|boys?|others?)(?!\w)", text):
         kind = kind.rstrip("s")
         counts[kind] = max(counts[kind], int(n))
-    # The user's female-focus workflow treats incidental boys as non-reference subjects.
-    n = counts["girl"] or (counts["boy"] + counts["other"]) or 1
-    if n not in (1, 2):
-        raise ValueError("SnapRef reference routing supports one or two main characters.")
-    return n
+    multiple = set(re.findall(r"\bmultiple\s+(girls|boys|others)\b", text))
+    if counts["girl"]:
+        return min(2, counts["girl"])
+    if "girls" in multiple:
+        return 2
+    n = counts["boy"] + counts["other"]
+    if n:
+        return min(2, n)
+    return 2 if multiple else 1
 
 
 def profile(raw, choice, allowed):
