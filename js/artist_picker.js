@@ -3414,7 +3414,7 @@ app.registerExtension({
                     row.appendChild(name);
                     if (it.cn) {
                         var cn = document.createElement("span");
-                        cn.textContent = it.cn;
+                        cn.textContent = animaTagTranslation(it.tag, it.cn);
                         row.appendChild(cn);
                     }
                     row.addEventListener("mousedown", function (e) { e.preventDefault(); e.stopPropagation(); });
@@ -3496,7 +3496,7 @@ app.registerExtension({
             var self = this;
             var b = document.createElement("button");
             b.type = "button";
-            var base = tile.cn ? (tile.cn + " · " + showName(tile.tag)) : showName(tile.tag);
+            var base = animaTagLabel(tile.tag, tile.cn);
             var inRoster = false;
             var k = keyOf(tile.tag);
             (this._apEnsure().roster || []).forEach(function (x) {

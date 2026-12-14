@@ -1,3 +1,4 @@
+import { JA_TAG_LABELS } from "./tag_labels_ja.js";
 (function (w) {
     var _assetBase = "";
     function _takeAssetBase(text) {
@@ -3656,6 +3657,18 @@
     w.animaLang = animaLang;
     w.animaIsZh = animaIsZh;
     w.animaTxt = animaTxt;
+    w.animaTagTranslation = function (tag, legacy) {
+        if (animaLang() !== "ja") return legacy || "";
+        var key = String(tag || "").trim().toLowerCase().replace(/ +/g, "_");
+        return Object.prototype.hasOwnProperty.call(JA_TAG_LABELS, key) ? JA_TAG_LABELS[key] : "";
+    };
+    w.animaTagLabel = function (tag, legacy) {
+        var name = w.animaTagTranslation(tag, legacy);
+        return name ? String(tag) + " (" + name + ")" : String(tag);
+    };
+    w.animaEscapeHtml = function (text) {
+        return String(text ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+    };
     w.animaLocaleTag = animaLocaleTag;
     w.animaSyncUiLang = syncBackend;
     w.animaApplyOutputLabels = animaApplyOutputLabels;

@@ -789,7 +789,7 @@ if (!_mSelected.length && !w.meta_tags?.value) { _mSelected = ["highres","absurd
                     lab.textContent = window.animaChipLabel ? window.animaChipLabel(t, _gWeights[t], _isMerged) : t;
                     lab.onmousedown = (ev) => { if (ev.detail !== 2) return; ev.preventDefault(); ev.stopPropagation(); const inp = document.createElement("input"); inp.type="text"; inp.value=t; inp.style.cssText="position:fixed;z-index:99999;left:"+lab.getBoundingClientRect().left+"px;top:"+lab.getBoundingClientRect().top+"px;width:80px;height:18px;padding:1px 4px;border:1px solid var(--anima-accent-soft);border-radius:3px;background:rgba(8,10,14,.88);color:#ffffff;font-size:12px;outline:none;"; document.body.appendChild(inp); inp.focus(); inp.select(); inp.onblur=()=>{const v=inp.value.trim();inp.remove();if(v&&v!==t){_gTagList[i]=v;renderGChips();syncG();}}; inp.onkeydown=(ev2)=>{if(ev2.key==="Enter"){ev2.preventDefault();inp.blur();}if(ev2.key==="Escape"){ev2.preventDefault();inp.remove();}}; };
                     chip.appendChild(lab);
-                    var cn = _allTranslations[t.replace(/ /g,"_")] || _allTranslations[t] || "";
+                    var cn = animaTagTranslation(t, _allTranslations[t.replace(/ /g,"_")] || _allTranslations[t] || "");
                     if (cn) {
                         const cnEl = document.createElement("span");
                         cnEl.className = "anima-chip-cn";

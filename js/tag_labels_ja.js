@@ -1,0 +1,13 @@
+import { JA_0 } from "./tag_labels_ja_0.js";
+import { JA_1 } from "./tag_labels_ja_1.js";
+import { JA_2 } from "./tag_labels_ja_2.js";
+import { JA_3 } from "./tag_labels_ja_3.js";
+import { JA_4 } from "./tag_labels_ja_4.js";
+import { JA_5 } from "./tag_labels_ja_5.js";
+import { JA_6 } from "./tag_labels_ja_6.js";
+import { JA_7 } from "./tag_labels_ja_7.js";
+import { JA_8 } from "./tag_labels_ja_8.js";
+import { JA_9 } from "./tag_labels_ja_9.js";
+import { JA_10 } from "./tag_labels_ja_10.js";
+import { JA_11 } from "./tag_labels_ja_11.js";
+export const JA_TAG_LABELS = Object.assign(Object.create(null), JA_0, JA_1, JA_2, JA_3, JA_4, JA_5, JA_6, JA_7, JA_8, JA_9, JA_10, JA_11);

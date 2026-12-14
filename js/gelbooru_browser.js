@@ -775,7 +775,7 @@ if (!window.animaSiteJumpMenu) {
                 }
                 tags.slice(0, 24).forEach(function(tag) {
                     var raw = String(tag || "");
-                    var cn = trans[raw] || trans[raw.replace(/_/g, " ")] || trans[raw.replace(/ /g, "_")] || "";
+                    var cn = animaTagTranslation(raw, trans[raw] || trans[raw.replace(/_/g, " ")] || trans[raw.replace(/ /g, "_")] || "");
                     var row = document.createElement("div");
                     row.textContent = cn ? (cn + " · " + raw) : raw;
                     row.style.cssText = "padding:6px 10px 6px 22px;cursor:pointer;font-size:12px;color:var(--anima-ink);border-radius:4px;";
@@ -1947,7 +1947,7 @@ if (typeof window.clampPopup !== "function") {
                         row.appendChild($el("span",{textContent:"["+catNames[cat]+"] ",style:{fontSize:"13px",color:catColors[cat],fontWeight:"bold"}}));
                         tags.forEach(tag => {
                             const tagRow = $el("span",{style:{display:"inline-block",margin:"1px 3px",position:"relative"}});
-                            tagRow.appendChild($el("span",{textContent:trans[tag] ? trans[tag]+' · '+tag : tag,style:{padding:"3px 8px",borderRadius:"4px",fontSize:"14px",fontWeight:"bold",background:catColors[cat]+"33",color:catColors[cat],cursor:"pointer"},onclick:()=>{searchInput.value=tag;overlay.remove();_page=1;doSearch();}}));
+                            tagRow.appendChild($el("span",{textContent:animaTagLabel(tag, trans[tag]),style:{padding:"3px 8px",borderRadius:"4px",fontSize:"14px",fontWeight:"bold",background:catColors[cat]+"33",color:catColors[cat],cursor:"pointer"},onclick:()=>{searchInput.value=tag;overlay.remove();_page=1;doSearch();}}));
                             const favCat = {quality_meta:"general",count:"general",character:"characters",series:"series",artist:"artists",general:"general"}[cat]||"general";
                             const starEl = $el("span",{textContent:" ☆",style:{cursor:"pointer",fontSize:"13px",color:"#888"},title:animaTxt("收藏标签"),onclick:async(e)=>{e.stopPropagation();await _getFavs();const favs=_favCache;const tc=favs[favCat]||{};if(tc[tag]){await fetch("/gelbooru_anima/favorites/remove",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tag,category:favCat})});delete tc[tag];starEl.textContent=" ☆";starEl.style.color="#888";}else{await fetch("/gelbooru_anima/favorites/add",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tag,category:favCat,thumb:post.preview_url||post.sample_url||"",cn:""})});if(!favs[favCat])favs[favCat]={_order:[]};favs[favCat][tag]={thumb:post.preview_url||"",cn:""};starEl.textContent=" ★";starEl.style.color="#fbbf24";}}});
                             _getFavs().then(()=>{if(_favCache?.[favCat]?.[tag]){starEl.textContent=" ★";starEl.style.color="#fbbf24";}});
@@ -1982,7 +1982,7 @@ if (typeof window.clampPopup !== "function") {
                 }
 
                 function renderClassPopup(panel, post, groups, translations) {
-                    const _cnTag = (tag) => { const cn = (translations||{})[tag] || ''; return cn ? cn + ' · ' + tag : tag; };
+                    const _cnTag = (tag) => animaTagLabel(tag, (translations||{})[tag]);
                     panel.innerHTML="";
                     if (!groups || !Object.keys(groups).some(k=>groups[k]&&groups[k].length)) { panel.innerHTML='<span style="color:#aaa;font-size:13px;padding:10px;">' + animaTxt("暂无分类数据") + '</span>'; return; }
                     // 拖拽标题栏
@@ -2067,14 +2067,14 @@ if (typeof window.clampPopup !== "function") {
                                 const vitems = (vd.tags || []).map(function(t){ return { name: t.name, cn_name: t.cn_name, score: t.score, tag: t.name }; });
                                 _gelFillAc(vitems, function(t) {
                                     const pct = t.score != null ? (" 🧠 " + Math.round(t.score * 100) + "%") : "";
-                                    return (t.cn_name ? t.cn_name + " (" + t.name + ")" : t.name) + pct;
+                                    return animaTagLabel(t.name, t.cn_name) + pct;
                                 });
                                 return;
                             }
                             const r = await fetch("/gelbooru_anima/local_tags", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ query:q }) });
                             const d = await r.json();
                             if (seq !== _gelAcSeq) return;
-                            _gelFillAc(d.tags || [], function(t) { return t.cn ? t.cn + " (" + t.tag + ")" : t.tag; });
+                            _gelFillAc(d.tags || [], function(t) { return animaTagLabel(t.tag, t.cn); });
                         } catch (eAc) { if (seq === _gelAcSeq) acList.style.display = "none"; }
                     }, 200);
                 };

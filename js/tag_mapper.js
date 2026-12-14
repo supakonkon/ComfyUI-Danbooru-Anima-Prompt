@@ -87,7 +87,7 @@ app.registerExtension({
                 let uncat = 0;
                 const wrap = $el("div", { style: { display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" } });
                 for (const tag of tags) {
-                    const cn = _translations[tag];
+                    const cn = animaTagTranslation(tag, _translations[tag]);
                     const cur = mappings[tag] || "";
                     const catColor = CATS.find(c => c.v === cur)?.c || "#555";
                     const chip = $el("span", {
@@ -306,7 +306,7 @@ app.registerExtension({
                         if (!items.length) { addAc.style.display = "none"; return; }
                         for (const item of items.slice(0, 15)) {
                             const tagName = item.tag || item.name || "";
-                            const cn = item.cn || item.cn_name || "";
+                            const cn = animaTagTranslation(tagName, item.cn || item.cn_name || "");
                             const label = cn ? `${cn} (${tagName})` : tagName;
                             const row = $el("div", {
                                 textContent: label,

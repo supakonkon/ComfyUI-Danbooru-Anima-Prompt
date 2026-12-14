@@ -778,7 +778,7 @@ if (!window.animaSiteJumpMenu) {
                 }
                 tags.slice(0, 24).forEach(function(tag) {
                     var raw = String(tag || "");
-                    var cn = trans[raw] || trans[raw.replace(/_/g, " ")] || trans[raw.replace(/ /g, "_")] || "";
+                    var cn = animaTagTranslation(raw, trans[raw] || trans[raw.replace(/_/g, " ")] || trans[raw.replace(/ /g, "_")] || "");
                     var row = document.createElement("div");
                     row.textContent = cn ? (cn + " · " + raw) : raw;
                     row.style.cssText = "padding:6px 10px 6px 22px;cursor:pointer;font-size:12px;color:var(--anima-ink);border-radius:4px;";
@@ -1684,7 +1684,7 @@ dialog.onmouseup = () => {
                         if (kind === 'series') sel = _favActiveSeries() === _favNormTag(it.tag);
                         else if (kind === 'character') sel = !!(_favFilter && _favFilter.kind === 'character' && _favNormTag(_favFilter.tag) === _favNormTag(it.tag));
                         else sel = !!(_favFilter && _favFilter.kind === kind && _favNormTag(_favFilter.tag) === _favNormTag(it.tag));
-                        const base = it.cn ? (String(it.tag || '') + ' ' + String(it.cn || '')) : String(it.tag || '');
+                        const base = animaTagLabel(it.tag, it.cn);
                         let label = _favEsc(base);
                         let tip = '';
                         if (kind === 'series' || kind === 'character') {
@@ -2247,8 +2247,8 @@ dialog.onmouseup = () => {
                         for (const tag of pagedKeys) {
                             const item = items[tag];
                             const thumb = item?.thumb || '';
-                            const cn = item?.cn || '';
-                            const display = cn ? tag + ' (' + cn + ')' : tag;
+                            const cn = animaTagTranslation(tag, item?.cn || '');
+                            const display = animaEscapeHtml(cn ? tag + ' (' + cn + ')' : tag);
                             const titleSet = item?.title || '';
                             html += '<div class="db-fav-card" data-tag="' + tag + '" data-cat="' + catKey + '" style="background:rgba(var(--anima-well-rgb),.16);border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,.10);cursor:pointer;">';
                             if (thumb) {
@@ -2259,7 +2259,7 @@ dialog.onmouseup = () => {
                                 html += '<div style="width:100%;aspect-ratio:16/9;background:rgba(var(--anima-well-rgb),.08);display:flex;align-items:center;justify-content:center;color:rgba(var(--anima-ink-chip-rgb),.78);font-size:16px;">🏷</div>';
                             }
                             html += '<div class="db-fav-name" data-tag="' + tag + '" data-cat="' + catKey + '" style="padding:6px 8px;font-size:13px;word-break:break-all;font-weight:bold;">';
-                            if (titleSet) html += '<span style="color:#fbbf24;">' + titleSet + '</span><br><span style="color:var(--anima-ink);font-size:12px;font-weight:normal;">' + tag + (cn ? ' (' + cn + ')' : '') + '</span>';
+                            if (titleSet) html += '<span style="color:#fbbf24;">' + titleSet + '</span><br><span style="color:var(--anima-ink);font-size:12px;font-weight:normal;">' + animaEscapeHtml(tag) + (cn ? ' (' + animaEscapeHtml(cn) + ')' : '') + '</span>';
                             else html += '<span style="color:var(--anima-ink);">' + display + '</span>';
                             html += '</div>';
                             html += '<div style="display:flex;gap:4px;padding:2px 6px 6px;">'
@@ -3013,7 +3013,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         onmouseout: () => { row.style.background = "transparent"; },
                     });
                     row.append(
-                        $el("span", { textContent: item.cn ? `${item.cn} (${item.tag})` : item.tag }),
+                        $el("span", { textContent: animaTagLabel(item.tag, item.cn) }),
                         $el("span", { textContent: item.src || "", style: { color: "var(--anima-mute)", fontSize: "10px", flexShrink: 0 } })
                     );
                     acList.appendChild(row);
@@ -3806,7 +3806,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             if (!items.length) { blList.style.display = "none"; return; }
                             for (const item of items) {
                                 const row = $el("div", {
-                                    textContent: item.cn ? `${item.tag} (${item.cn})` : item.tag,
+                                    textContent: animaTagLabel(item.tag, item.cn),
                                     style: { padding: "6px 10px", cursor: "pointer", color: "var(--anima-mute)", fontSize: "12px", borderBottom: "1px solid var(--anima-line)" },
                                     onmouseover: () => row.style.background = "var(--anima-bg)",
                                     onmouseout: () => row.style.background = "transparent",
@@ -4268,8 +4268,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             // ── 分类搜索弹窗（搜角色/系列/画师，带中文翻译） ──
             let _clsPopup = null;
             const _cnTag = (tag) => {
-                const cn = tagTranslations[tag] || _globalTagTranslations[tag];
-                return cn ? `${tag} (${cn})` : tag;
+                return animaTagLabel(tag, tagTranslations[tag] || _globalTagTranslations[tag]);
             };
             const _favCatMap = { character: "characters", series: "series", artist: "artists" };
             const showClassSearch = (postId, cdata, anchor, translations) => {
@@ -4316,7 +4315,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             onmouseout: () => { row.style.background = "transparent"; },
                             onclick: (ev) => { ev.stopPropagation(); doSearchTag(tag); }
                         });
-                        row.innerHTML = `<span style="flex:1">${_cnTag(tag)}</span>`;
+                        row.innerHTML = `<span style="flex:1">${animaEscapeHtml(_cnTag(tag))}</span>`;
                         row.appendChild(_makeStar(tag, favCat));
                         box.appendChild(row);
                     }
@@ -4941,8 +4940,8 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     if (tags?.length) {
                         html += '<span style="display:inline-block;background:' + color + '22;color:' + color + ';padding:0 8px;border-radius:4px;margin:3px 0;font-weight:bold;font-size:12px;">' + label + '</span> ';
                         for (const t of tags) {
-                            const cn = tagTranslations[t] || _globalTagTranslations[t];
-                            const display = cn ? (t + ' <span style="color:var(--anima-mute);">(' + cn + ')</span>') : t;
+                            const cn = animaTagTranslation(t, tagTranslations[t] || _globalTagTranslations[t]);
+                            const display = cn ? (animaEscapeHtml(t) + ' <span style="color:var(--anima-mute);">(' + animaEscapeHtml(cn) + ')</span>') : animaEscapeHtml(t);
                             const favCat = _catKeyForFav[catKey] || 'general';
                             html += '<span class="db-tag" style="font-size:13px;display:inline-block;margin:2px 0;">' + display + _SearchBtn(t) + _FavStar(t, favCat) + ' </span>';
                         }

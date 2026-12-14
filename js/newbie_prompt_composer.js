@@ -2114,7 +2114,7 @@ const NB_DEFAULT_ASSIGN = {
                                         tags = getAllTags(); renderGrid();
                                     };
                                 })(_tg, it.cn||"");
-                                _row.textContent = _tg.replace(/_/g," ") + (it.cn?" ("+it.cn+")":"");
+                                _row.textContent = animaTagLabel(_tg.replace(/_/g," "), it.cn);
                                 srchDrop.appendChild(_row);
                             }
                             if (!srchDrop.children.length) { srchDrop.innerHTML = '<div style="color:var(--anima-mute);padding:8px;font-size:13px;text-align:center;">' + animaTxt("已全部添加") + '</div>'; }
