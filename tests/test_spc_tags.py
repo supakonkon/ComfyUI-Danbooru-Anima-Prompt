@@ -61,7 +61,10 @@ class DefaultMappingsTests(unittest.TestCase):
 class BrowserOutputBlacklistTests(unittest.TestCase):
     """Exercise the production browser output paths without network or GPU."""
 
-    REQUIRED = {"censored", "bar_censor", "mosaic_censoring", "convenient_censoring"}
+    REQUIRED = set(json.loads((ROOT / "py/tag_groups.json").read_text(encoding="utf-8"))
+                   ["group_to_tags"]["censorship"])
+    FUTURE = {"future_censor", "censored_future", "future_censoring"}
+    NORMAL = {"heart", "star", "flower", "ribbon", "standing", "smile", "outdoors"}
     KEYS = ("all", "quality_meta", "count", "character", "series", "artist", "general")
 
     def setUp(self):
@@ -76,7 +79,7 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
             if isinstance(node, ast.FunctionDef) and node.name in wanted:
                 items.append(node)
             elif isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == "_DEFAULT_OUTPUT_BLACKLIST"
+                isinstance(target, ast.Name) and target.id in {"_DEFAULT_OUTPUT_BLACKLIST", "_CENSORSHIP_WORDS"}
                 for target in node.targets
             ):
                 items.append(node)
@@ -88,8 +91,7 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
                 ]
                 items.append(node)
 
-        tags = ["standing", "smile", "outdoors", "censored", "bar_censor",
-                "mosaic_censoring", "convenient_censoring", "user_blocked"]
+        tags = sorted(self.NORMAL | self.REQUIRED | self.FUTURE | {"user_blocked"})
         self.image = object()
         self.settings = {"blacklist_tags": "USER_BLOCKED"}
         self.groups = {key: [] for key in self.KEYS}
@@ -101,6 +103,7 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
         self.namespace = {
             "json": json,
             "load_settings": lambda: self.settings,
+            "_load_tag_groups": classifier._load_tag_groups,
             "_result_cache": self.cache,
             "_result_cache_lock": threading.Lock(),
             "_seed_post_cache": lambda *a, **k: None,
@@ -120,7 +123,8 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
         tags = set()
         for text in output[1:]:
             tags.update(t.strip().lower() for t in text.replace("\n", ",").split(","))
-        self.assertFalse(tags & (self.REQUIRED | {"user_blocked"}), tags)
+        self.assertFalse(tags & (self.REQUIRED | self.FUTURE | {"user_blocked"}), tags)
+        self.assertTrue(self.NORMAL <= tags, tags)
         self.assertTrue({"standing", "smile", "outdoors", "1girl", "highres"} <= tags)
         self.assertTrue({"standing", "smile", "outdoors"} <=
                         {t.strip() for t in output[7].replace("\n", ",").split(",")})
@@ -133,6 +137,14 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
         self.assertEqual(get_blacklist(), self.REQUIRED)
         with patch.dict(self.namespace, {"load_settings": lambda: None}):
             self.assertEqual(get_blacklist(), self.REQUIRED)
+
+    def test_dictionary_unavailable(self):
+        with patch.dict(self.namespace, {"_load_tag_groups": lambda: ({}, {}, {})}):
+            blocked = self.namespace["_get_blacklist_set"]()
+            filtered = self.browser._filter_groups(
+                {"general": sorted(self.NORMAL | self.REQUIRED | self.FUTURE)}, blocked
+            )
+        self.assertEqual(set(filtered["general"]), self.NORMAL)
 
     def test_single_multi_fusion_with_and_without_cached_tags(self):
         cases = [
@@ -201,7 +213,7 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
                 model_type="Anima", underscore_mode=underscore_mode,
             )[0]
             tokens = {x.strip().lower().replace(" ", "_") for x in prompt.split(",")}
-            self.assertFalse(tokens & self.REQUIRED, tokens)
+            self.assertFalse(tokens & (self.REQUIRED | self.FUTURE), tokens)
             self.assertTrue({"standing", "smile", "outdoors", "1girl"} <= tokens, tokens)
 
 

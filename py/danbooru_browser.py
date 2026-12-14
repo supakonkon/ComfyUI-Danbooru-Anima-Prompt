@@ -2250,18 +2250,35 @@ _PORT_GEN = "常规标签"
 _PORT_UNCLASSIFIED = "未分类标签"
 
 # 融合模式子分类需要的函数
-from .tag_classifier import classify_general
+from .tag_classifier import classify_general, _load_tag_groups
 
-_DEFAULT_OUTPUT_BLACKLIST = frozenset({"censored", "bar_censor", "mosaic_censoring", "convenient_censoring"})
+# The source metadata remains intact. These exclusions apply only to node output.
+# Keep a fallback for dictionary entries not detectable by the lexical rule.
+_DEFAULT_OUTPUT_BLACKLIST = frozenset({
+    "censored", "bar_censor", "mosaic_censoring", "convenient_censoring",
+    "bubble_filter", "convenient_arm", "convenient_hair", "convenient_head",
+    "convenient_leg", "convenient_necklace", "convenient_tail",
+    "convenient_tentacle", "fake_scrollbar", "hair_over_breasts",
+    "nude_filter", "outside_of_play_area", "redaction",
+})
+_CENSORSHIP_WORDS = frozenset({
+    "censor", "censored", "censoring", "censorship",
+    "uncensor", "uncensored", "uncensoring",
+    "decensor", "decensored", "decensoring",
+})
 
 
 def _get_blacklist_set():
-    """Combine mandatory output exclusions with the existing user blacklist."""
+    """Combine the upstream censorship group with mandatory and user exclusions."""
+    blocked = set(_DEFAULT_OUTPUT_BLACKLIST)
+    _, groups, _ = _load_tag_groups()
+    blocked.update(t.lower() for t in groups.get("censorship", []))
     try:
         raw = load_settings().get("blacklist_tags", "") or ""
-        return set(_DEFAULT_OUTPUT_BLACKLIST) | {t.strip().lower() for t in raw.replace(",", " ").split() if t.strip()}
+        blocked.update(t.strip().lower() for t in raw.replace(",", " ").split() if t.strip())
     except Exception:
-        return set(_DEFAULT_OUTPUT_BLACKLIST)
+        pass
+    return blocked
 
 class DanbooruBrowser:
     """
@@ -2302,9 +2319,11 @@ class DanbooruBrowser:
     @staticmethod
     def _filter_groups(groups, blacklist_set):
         """从所有分类组中移除黑名单标签"""
-        if not blacklist_set:
-            return groups
-        return {k: [t for t in v if t.lower() not in blacklist_set] for k, v in groups.items()}
+        def keep(tag):
+            normalized = tag.strip().lower().replace(" ", "_")
+            return (normalized not in blacklist_set
+                    and not _CENSORSHIP_WORDS.intersection(normalized.split("_")))
+        return {k: [t for t in v if keep(t)] for k, v in groups.items()}
 
     def _get_post_tags(self, post_id, blacklist_set, original_resolution=False, skip_image=False, post_hint=None):
         """获取单张 post 的图片 tensor + 分类标签组"""
