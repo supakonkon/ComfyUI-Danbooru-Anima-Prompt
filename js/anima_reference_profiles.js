@@ -238,3 +238,86 @@ app.registerExtension({
         };
     }
 });
+
+// Reference-set titles are presentation only. Keep the backend choice values,
+// socket names, node IDs and graph layout unchanged.
+const PRESET_LABELS = {
+    AnimaCharaPresetSwitch: {
+        source: "AnimaCharaPreset",
+        defaultTitle: "Chara Reference Set",
+        choices: CHARS,
+        slots: [null, "Chara1", "Chara2", "Chara3", "Chara4", "Chara5"],
+    },
+    AnimaStylePresetSwitch: {
+        source: "AnimaStylePreset",
+        defaultTitle: "Style Reference Set",
+        choices: STYLES,
+        slots: [null, null, "Artist1", "Artist2", "Artist3", "Artist4", "Artist5"],
+    },
+};
+
+function presetLabels(node, spec) {
+    const raw = spec.choices.map((choice, i) => {
+        const slot = spec.slots[i];
+        if (!slot || !node.graph) return choice;
+        const source = inputNode(node, slot);
+        if (source?.type !== spec.source) return choice;
+        const title = String(source.title || "").trim();
+        return title && title !== spec.defaultTitle ? title : choice;
+    });
+    // Different IDs may deliberately have the same title. Disambiguate only
+    // collisions in the menu, without changing either stored choice.
+    return raw.map((label, i) =>
+        raw.indexOf(label) !== raw.lastIndexOf(label) && spec.slots[i]
+            ? label + " [" + spec.choices[i] + "]"
+            : label
+    );
+}
+
+function installPresetLabels(node, spec) {
+    const choice = widget(node, "choice");
+    if (!choice?.options) return;
+    choice.options.getOptionLabel = value => {
+        const i = spec.choices.indexOf(value);
+        return i < 0 ? String(value ?? "") : presetLabels(node, spec)[i];
+    };
+    const refresh = () => {
+        const labels = presetLabels(node, spec);
+        for (let i = 0; i < spec.slots.length; i++) {
+            if (!spec.slots[i]) continue;
+            const input = node.inputs?.find(p => p.name === spec.slots[i]);
+            if (!input) continue;
+            // Recompute derived presentation even if a saved graph contains
+            // an obsolete label. Never change the actual input name.
+            const label = labels[i];
+            if (input.label !== label) input.label = label;
+        }
+    };
+    // Refresh before canvas slot rendering, so title edits are reflected
+    // without modifying the source node or requiring a graph reload.
+    const draw = node.onDrawForeground;
+    node.onDrawForeground = function (...args) {
+        refresh();
+        return draw?.apply(this, args);
+    };
+    const configured = node.onGraphConfigured;
+    node.onGraphConfigured = function (...args) {
+        const result = configured?.apply(this, args);
+        refresh();
+        return result;
+    };
+    const connected = node.onConnectionsChange;
+    node.onConnectionsChange = function (...args) {
+        const result = connected?.apply(this, args);
+        if (!app.configuringGraph) refresh();
+        return result;
+    };
+}
+
+app.registerExtension({
+    name: "Anima.ReferencePresetLabels",
+    nodeCreated(node) {
+        const spec = PRESET_LABELS[node.type || node.comfyClass];
+        if (spec) installPresetLabels(node, spec);
+    },
+});
