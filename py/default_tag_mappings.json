@@ -107,6 +107,8 @@
 
   "slime_sex": "pose",
   "slime_rape": "pose",
+  "slime (substance)": "pose",
+  "slime (creature)": "pose",
   "monster_sex": "pose",
   "monster_rape": "pose",
 
@@ -130,7 +132,23 @@
   "strapon": "other",
   "condom": "other",
   "condom_wrapper": "other",
+
+  "urethra": "pose",
+  "urethral_insertion": "pose",
+  "urethral_beads": "pose",
+  "urethral_fingering": "pose",
+  "urethral_penetration": "pose",
+  "urethral_strap-on": "pose",
   
+  "injury": "pose",
+  "blood": "pose",
+  "blood_from_vagina": "pose",
+  "urethra": "pose",
+  "vaginal": "pose",
+  "defloration": "pose",
+  "virgin": "pose",
+  "armpits": "pose",
+  "hymen": "pose",
   "imminent_sex": "pose",
   "imminent_rape": "pose",
   "after_rape": "pose",
