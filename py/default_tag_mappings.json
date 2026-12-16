@@ -11,6 +11,8 @@
   "adjusting_scarf": "pose",
   "apron_grab": "pose",
   "cape_lift": "pose",
+  "sweater": "other", 
+  "sweater_lift": "other", 
   "clothes_down": "other",
   "clothes_grab": "pose",
   "clothes_on_and_off": "other",
