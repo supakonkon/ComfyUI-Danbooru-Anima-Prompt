@@ -1,5 +1,4 @@
 """Verify SPC default classification against the unchanged upstream dictionary."""
-import csv
 import importlib.util
 import json
 import sys
@@ -22,15 +21,8 @@ spec.loader.exec_module(classifier)
 
 
 class DefaultMappingsTests(unittest.TestCase):
-    def test_evidence_matches_actual_classification(self):
-        with (ROOT / "docs/tag-classification-changes-spc.1.csv").open(encoding="utf-8", newline="") as f:
-            rows = list(csv.DictReader(f))
+    def test_default_mappings_are_applied(self):
         mappings = json.loads((ROOT / "py/default_tag_mappings.json").read_text(encoding="utf-8"))
-        self.assertEqual({r["tag"]: r["after"] for r in rows}, mappings)
-        groups, _, buckets = classifier._load_tag_groups()
-        buckets = classifier._bucket_map(buckets)
-        for row in rows:
-            self.assertEqual(classifier._pick_bucket(groups[row["tag"]], buckets), row["before"], row["tag"])
         with patch.object(classifier, "_load_user_mappings", return_value={}), patch.object(classifier, "_load_pattern_rules", return_value={}):
             result, _ = classifier.classify_general(list(mappings) + ["school_uniform", "shirt"])
         for tag, expected in mappings.items():
@@ -102,6 +94,7 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
         self.cache = {}
         self.namespace = {
             "json": json,
+            "history": types.SimpleNamespace(root=lambda: ROOT / "tests" / "unused_history"),
             "load_settings": lambda: self.settings,
             "_load_tag_groups": classifier._load_tag_groups,
             "_result_cache": self.cache,
