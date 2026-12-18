@@ -2299,6 +2299,7 @@ class DanbooruBrowser:
             "optional": {
                 "_tag_fusion": ("STRING", {"default": "{}", "multiline": True}),
             },
+            "hidden": {"execution_list": "EXECUTION_LIST"},
         }
 
     RETURN_TYPES = ("IMAGE", "STRING", "STRING", "STRING", "STRING", "STRING", "STRING", "STRING", "STRING")
@@ -2310,13 +2311,18 @@ class DanbooruBrowser:
 
     @classmethod
     def IS_CHANGED(cls, selection_data="{}", node_settings="{}", **kwargs):
+        # Integrated Queue jobs have distinct history events even if selections
+        # are unchanged. Fingerprint only potentially upstream browser nodes;
+        # ComfyUI still decides whether to evaluate each lazy branch.
+        from .modal_history import integrated_fingerprint
+        fingerprint = integrated_fingerprint()
         fusion = (kwargs or {}).get("_tag_fusion", "") or ""
         blacklist = ""
         try:
             blacklist = (load_settings().get("blacklist_tags", "") or "").strip()
         except Exception:
             pass
-        return f"{selection_data}|{node_settings}|{fusion}|{blacklist}"
+        return f"{selection_data}|{node_settings}|{fusion}|{blacklist}|{fingerprint}"
 
     @staticmethod
     def _filter_groups(groups, blacklist_set):
@@ -2329,6 +2335,11 @@ class DanbooruBrowser:
 
     prepare_history = staticmethod(history.prepare_prompt)
     record_history = staticmethod(history.record)
+
+    @staticmethod
+    def modal_history_for(node_id):
+        from .modal_history import history_for
+        return history_for(node_id)
 
     def _get_post_tags(self, post_id, blacklist_set, original_resolution=False, skip_image=False, post_hint=None, archived=None):
         """获取单张 post 的图片 tensor + 分类标签组"""
@@ -2403,7 +2414,9 @@ class DanbooruBrowser:
             try:
                 pids, _ = history.prepare_prompt({"local": {"class_type": "DanbooruBrowser", "inputs": local_inputs}})
                 archive = json.loads(local_inputs["selection_data"]).get("_archive") or {}
-                history.record(pids, "local:" + uuid.uuid4().hex)
+                from .modal_history import defer_for_integrated
+                if defer_for_integrated(kwargs.get("execution_list"), pids):
+                    history.record(pids, "local:" + uuid.uuid4().hex)
             except Exception as exc:
                 print(f"[Danbooru history] Local archive failed: {exc}")
 
