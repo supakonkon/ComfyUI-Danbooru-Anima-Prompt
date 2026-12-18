@@ -1,5 +1,8 @@
 # ComfyUI Danbooru Anima Prompt
 
+[![CI](https://github.com/supakonkon/ComfyUI-Danbooru-Anima-Prompt/actions/workflows/history-ci.yml/badge.svg?branch=feature%2Fintegrated-modal-runtime)](https://github.com/supakonkon/ComfyUI-Danbooru-Anima-Prompt/actions/workflows/history-ci.yml?query=branch%3Afeature%2Fintegrated-modal-runtime)
+
+
 [English](README.en.md) · [中国語原文](README.zh.md)
 
 Animaなどのアニメ画像モデル向けに、Booruのタグから構図やプロンプトを組み立てるComfyUI拡張です。このforkはプロンプト生成に必要な機能を中心に、サーバー運用時の攻撃面を縮小しています。
