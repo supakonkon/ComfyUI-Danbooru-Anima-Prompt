@@ -95,7 +95,8 @@
   "unzipped": "other",
   "unzipping": "pose",
   "yukata_lift": "pose",
-  
+
+  "vaginal": "pose",
   "imminent_sex": "pose",
   "imminent_rape": "pose",
   "after_rape": "pose",
@@ -135,6 +136,11 @@
   "condom": "other",
   "condom_wrapper": "other",
 
+  "pussy": "pose",
+  "clitoris": "pose",
+  "spreading_own_pussy": "pose",
+  "kupaa": "pose",
+  "spread_pussy": "pose",
   "urethra": "pose",
   "urethral_insertion": "pose",
   "urethral_beads": "pose",
@@ -186,5 +192,9 @@
   "strap-on": "other",
   "strapon": "other",
   "condom": "other",
-  "condom_wrapper": "other"
+  "condom_wrapper": "other",
+
+  "fairy": "other",
+  "tattoo": "other",
+  "speech_bubble": "other"
 }
