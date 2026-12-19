@@ -194,8 +194,8 @@
   "condom": "other",
   "condom_wrapper": "other",
 
-  "oni": "other",
-  "fairy": "other",
-  "tattoo": "other",
-  "speech_bubble": "other"
+  "oni": "body_features",
+  "fairy": "body_features",
+  "tattoo": "body_features",
+  "speech_bubble": "body_features"
 }
