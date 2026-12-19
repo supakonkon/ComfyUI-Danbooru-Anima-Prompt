@@ -28,7 +28,10 @@ test("both preset switches autogrow on connection and preserve saved sockets and
                 graph,
                 getInputNode(index) { return this.inputs[index]?.source; },
                 addInput(name, type) { this.inputs.push({ name, type, link: null }); },
-                removeInput() { assert.fail("Existing inputs must not be removed"); },
+                removeInput(i) {
+                    assert.equal(this.inputs[i].link, null, "Never remove a connected slot");
+                    this.inputs.splice(i, 1);
+                },
                 addWidget() { assert.fail("No custom add/remove buttons"); },
                 setDirtyCanvas() {}
             };
@@ -67,12 +70,11 @@ test("both preset switches autogrow on connection and preserve saved sockets and
         // The restored graph owns its existing sockets; the object_info
         // definition is not the source of truth. Restore beyond the old five.
         app.configuringGraph = true;
-        const saved = [port(1, 101), port(2, 102), port(3, 103),
-                       port(4, 104), port(5, 105), port(6, 106), port(7, 107)];
+        const saved = Array.from({ length: 64 }, (_, i) => port(i + 1, i < 7 ? 101 + i : null));
         const restored = createNode(saved, spec.label + "7");
         restored.properties = { anima_preset_count: 5 }; // old extension metadata
         restored.onConfigure({});
-        assert.equal(restored.inputs.length, 8);
+        assert.equal(restored.inputs.length, 65);
         app.configuringGraph = false;
         restored.onAfterGraphConfigured();
         const restoredChoice = restored.widgets[0];
@@ -87,5 +89,17 @@ test("both preset switches autogrow on connection and preserve saved sockets and
         assert.equal(restoredChoice.options.values().at(-1), spec.label + "8");
         ext.afterLoadGraph();
         assert.equal(restored.inputs.length, 9);
+        // Sparse connected slots and a selected (but empty) slot keep their
+        // original names; no link or selection is renumbered to a default.
+        app.configuringGraph = true;
+        const sparse = createNode(Array.from({ length: 64 }, (_, i) =>
+            port(i + 1, i === 11 ? 112 : i === 1 ? 102 : null)), spec.label + "8");
+        sparse.onConfigure({});
+        app.configuringGraph = false;
+        sparse.onAfterGraphConfigured();
+        assert.deepEqual(sparse.inputs.slice(1).map(p => p.name),
+            [spec.prefix + "2", spec.prefix + "8", spec.prefix + "12", spec.prefix + "13"]);
+        assert.deepEqual(sparse.inputs.slice(1).map(p => p.link), [102, null, 112, null]);
+        assert.equal(sparse.widgets[0].value, spec.label + "8");
     }
 });

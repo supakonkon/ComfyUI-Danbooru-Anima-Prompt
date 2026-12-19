@@ -273,6 +273,36 @@ function ensureSparePreset(node, spec) {
     node.addInput(spec.prefix + n, spec.type);
     node.setDirtyCanvas?.(true, true);
 }
+// Restore/migrate after graph links and widget values have been restored.
+// Keep actual connected slots and the selected slot by their existing names,
+// and exactly one spare after the highest retained number. In particular,
+// do not preserve a legacy bank of 64 empty sockets or use a starting count.
+function reconcilePresetInputs(node, spec) {
+    const selected = widget(node, "choice")?.value;
+    const numbered = (node.inputs || []).filter(input => presetNumber(input.name, spec));
+    const retained = numbered.filter(input => input.link != null ||
+        selected === spec.labelPrefix + presetNumber(input.name, spec));
+    const spare = Math.max(0, ...retained.map(input => presetNumber(input.name, spec))) + 1;
+    const spareName = spec.prefix + spare;
+    let removed = false;
+    // Native removeInput keeps other connections and their target slots
+    // aligned. Iterate backwards and never remove a linked or selected input.
+    for (let i = node.inputs.length - 1; i >= 0; i--) {
+        const input = node.inputs[i];
+        const n = presetNumber(input.name, spec);
+        if (!n || input.link != null || input.name === spareName ||
+            selected === spec.labelPrefix + n) continue;
+        node.removeInput(i);
+        if (!node.inputs.includes(input)) removed = true;
+    }
+    if (!node.inputs.some(input => input.name === spareName))
+        node.addInput(spareName, spec.type);
+    if (removed && node.size && typeof node.computeSize === "function") {
+        // Same height refit as native Autogrow; keep width and position.
+        node.size = [node.size[0], node.computeSize([...node.size])[1]];
+    }
+    node.setDirtyCanvas?.(true, true);
+}
 function presetLabels(node, spec, entries) {
     const raw = entries.map(({choice, slot}) => {
         if (!slot || !node.graph) return choice;
@@ -351,8 +381,19 @@ function installPresetLabels(node, spec) {
         if (!app.configuringGraph && type === 1) { // LiteGraph.INPUT
             // A real connection to the last numbered input adds exactly one.
             // An output event or an intermediate input does not grow the list.
-            if (isConnected && presetNumber(this.inputs?.[slot]?.name, spec))
-                ensureSparePreset(this, spec);
+            if (presetNumber(this.inputs?.[slot]?.name, spec)) {
+                if (isConnected) {
+                    ensureSparePreset(this, spec);
+                } else {
+                    // Native Autogrow also defers compaction until after the
+                    // disconnect event, when a dragged connection can settle.
+                    requestAnimationFrame(() => {
+                        if (!this.graph || app.configuringGraph) return;
+                        reconcilePresetInputs(this, spec);
+                        refresh();
+                    });
+                }
+            }
             refresh();
         }
         return result;
@@ -369,7 +410,7 @@ function installPresetLabels(node, spec) {
     node.onAfterGraphConfigured = function (...args) {
         const result = afterConfigured?.apply(this, args);
         observePresetGraph(this.graph);
-        ensureSparePreset(this, spec);
+        reconcilePresetInputs(this, spec);
         refresh();
         return result;
     };
@@ -381,17 +422,18 @@ function installPresetLabels(node, spec) {
     return refresh;
 }
 
-function refreshPresetGraph(graph) {
+function refreshPresetGraph(graph, reconcile = false) {
     if (!graph) return;
     observePresetGraph(graph);
     for (const node of graph.nodes || graph._nodes || []) {
         const spec = presetSpec(node);
         if (spec) {
             const refresh = installPresetLabels(node, spec);
-            ensureSparePreset(node, spec);
+            if (reconcile) reconcilePresetInputs(node, spec);
+            else ensureSparePreset(node, spec);
             refresh();
         }
-        if (node.subgraph) refreshPresetGraph(node.subgraph);
+        if (node.subgraph) refreshPresetGraph(node.subgraph, reconcile);
     }
 }
 
@@ -415,10 +457,10 @@ app.registerExtension({
         if (spec) installPresetLabels(node, spec);
     },
     afterConfigureGraph(_missing, _app, context) {
-        refreshPresetGraph(context?.graph || app.rootGraph || app.graph);
+        refreshPresetGraph(context?.graph || app.rootGraph || app.graph, true);
     },
     afterLoadGraph() {
-        refreshPresetGraph(app.rootGraph || app.graph);
+        refreshPresetGraph(app.rootGraph || app.graph, true);
     },
     refreshComboInNodes() {
         // Called after ComfyUI replaces combo options from object_info and
