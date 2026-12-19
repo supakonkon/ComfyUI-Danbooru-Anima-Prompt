@@ -11,6 +11,8 @@
   "adjusting_scarf": "pose",
   "apron_grab": "pose",
   "cape_lift": "pose",
+  "sweater": "accessories", 
+  "sweater_lift": "accessories", 
   "clothes_down": "other",
   "clothes_grab": "pose",
   "clothes_on_and_off": "other",
@@ -93,7 +95,8 @@
   "unzipped": "other",
   "unzipping": "pose",
   "yukata_lift": "pose",
-  
+
+  "vaginal": "pose",
   "imminent_sex": "pose",
   "imminent_rape": "pose",
   "after_rape": "pose",
@@ -133,6 +136,11 @@
   "condom": "other",
   "condom_wrapper": "other",
 
+  "pussy": "pose",
+  "clitoris": "pose",
+  "spreading_own_pussy": "pose",
+  "kupaa": "pose",
+  "spread_pussy": "pose",
   "urethra": "pose",
   "urethral_insertion": "pose",
   "urethral_beads": "pose",
@@ -184,5 +192,10 @@
   "strap-on": "other",
   "strapon": "other",
   "condom": "other",
-  "condom_wrapper": "other"
+  "condom_wrapper": "other",
+
+  "oni": "body_features",
+  "fairy": "body_features",
+  "tattoo": "body_features",
+  "speech_bubble": "body_features"
 }

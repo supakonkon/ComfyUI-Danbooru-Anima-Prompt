@@ -1,6 +1,6 @@
 # ComfyUI Danbooru Anima Prompt
 
-[![CI](https://github.com/supakonkon/ComfyUI-Danbooru-Anima-Prompt/actions/workflows/history-ci.yml/badge.svg?branch=feature%2Fintegrated-modal-runtime)](https://github.com/supakonkon/ComfyUI-Danbooru-Anima-Prompt/actions/workflows/history-ci.yml?query=branch%3Afeature%2Fintegrated-modal-runtime)
+[![CI](https://github.com/supakonkon/ComfyUI-Danbooru-Anima-Prompt/actions/workflows/history-ci.yml/badge.svg?branch=main&event=push)](https://github.com/supakonkon/ComfyUI-Danbooru-Anima-Prompt/actions/workflows/history-ci.yml?query=branch%3Amain+event%3Apush)
 
 
 [English](README.en.md) · [中国語原文](README.zh.md)
