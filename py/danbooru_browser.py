@@ -2252,7 +2252,7 @@ _PORT_GEN = "常规标签"
 _PORT_UNCLASSIFIED = "未分类标签"
 
 # 融合模式子分类需要的函数
-from .tag_classifier import classify_general, _load_tag_groups
+from .tag_classifier import classify_general, _load_tag_groups, default_mappings_revision
 
 # The source metadata remains intact. These exclusions apply only to node output.
 # Keep a fallback for dictionary entries not detectable by the lexical rule.
@@ -2322,7 +2322,7 @@ class DanbooruBrowser:
             blacklist = (load_settings().get("blacklist_tags", "") or "").strip()
         except Exception:
             pass
-        return f"{selection_data}|{node_settings}|{fusion}|{blacklist}|{fingerprint}"
+        return f"{selection_data}|{node_settings}|{fusion}|{blacklist}|{fingerprint}|{default_mappings_revision()}"
 
     @staticmethod
     def _filter_groups(groups, blacklist_set):

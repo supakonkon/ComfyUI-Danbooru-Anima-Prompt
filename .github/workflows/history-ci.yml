@@ -28,6 +28,7 @@ jobs:
           bash .github/ci-offline.sh python tests/test_danbooru_history.py
           bash .github/ci-offline.sh python tests/test_modal_history.py
           bash .github/ci-offline.sh python tests/test_reference_switches.py
+          bash .github/ci-offline.sh python tests/test_default_mapping_sync.py
 
       - name: Preset list UI contract (offline)
         run: node --test tests/test_preset_lists.cjs

@@ -1,6 +1,7 @@
 """Verify SPC default classification against the unchanged upstream dictionary."""
 import importlib.util
 import json
+import os
 import sys
 import types
 import unittest
@@ -21,6 +22,11 @@ spec.loader.exec_module(classifier)
 
 
 class DefaultMappingsTests(unittest.TestCase):
+    def setUp(self):
+        local_only = patch.dict(os.environ, {"ANIMA_DEFAULT_TAG_MAPPINGS_SYNC": "0"})
+        local_only.start()
+        self.addCleanup(local_only.stop)
+
     def test_default_mappings_are_applied(self):
         mappings = json.loads((ROOT / "py/default_tag_mappings.json").read_text(encoding="utf-8"))
         with patch.object(classifier, "_load_user_mappings", return_value={}), patch.object(classifier, "_load_pattern_rules", return_value={}):

@@ -32,7 +32,7 @@ Animaなどのアニメ画像モデル向けに、Booruのタグから構図や�
 
 ## 参照プリセット
 
-Chara／Style Preset Switchは従来の5枠から開始し、`+1 preset` で参照セットの入力を追加できます（各64枠まで）。追加した入力に既存と同じReference Setノードを接続すると、そのタイトルが選択肢に反映されます。接続済みまたは選択中の枠は削除せず、Workflowに追加枠と接続を保存します。既存のWild／Danbooru Direct／指定なし、人数判定、Style2、選択中の参照のみを評価するLazy動作は維持します。
+Chara／Style Preset Switchは従来の5枠から開始し、入力コネクタは必要な分のみ生成し、`+1 preset` で参照セットの入力を追加できます。追加した入力に既存と同じReference Setノードを接続すると、そのタイトルが選択肢に反映されます。接続済みまたは選択中の枠は削除せず、Workflowに追加枠と接続を保存します。既存のWild／Danbooru Direct／指定なし、人数判定、Style2、選択中の参照のみを評価するLazy動作は維持します。
 
 ## 導入
 
@@ -66,3 +66,7 @@ ComfyUIを日本語に設定すると、操作画面・設定・説明を日本�
 - Danbooruの出力タグから `censored` を除外します。既存のブラックリストも維持します。
 - 出力プロンプトビューアーの残存ボタンとHTMLを無効化しました。
 - 日本語タグ表示：Danbooru由来の公開辞書をローカル収録（114,820件）。[出典・ライセンス](docs/tag-labels-ja-NOTICE.md)。日本語辞書にないタグは英語のまま表示します。生成用タグは変更しません。
+
+### Default tag mapping data sync
+
+The canonical `py/default_tag_mappings.json` on the fork's `main` branch is checked on demand, at most once per minute, with conditional HTTP requests. Changes apply when tags are next classified, independently of code updates or Modal deployment. The last valid remote dictionary remains active on a fetch/schema failure; the installed file is the fallback after a fresh start. No tracked file is overwritten. Set `ANIMA_DEFAULT_TAG_MAPPINGS_SYNC=0` to use the installed local dictionary only. GitHub edits still require a commit.

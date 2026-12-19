@@ -239,41 +239,50 @@ app.registerExtension({
     }
 });
 
-// Preset lists keep stable backend keys and the original first five slots.
-// Extra typed slots are declared by Python, but materialized only by +1.
+// Existing workflows keep the original five typed presets. Each additional
+// socket is a real node input created on demand, never a hidden preallocation.
 const INITIAL_PRESETS = 5;
+const PRESET_COUNT_PROPERTY = "anima_preset_count";
 const PRESET_LABELS = {
     AnimaCharaPresetSwitch: {
         source: "AnimaCharaPreset", defaultTitle: "Chara Reference Set",
-        choices: CHARS, slots: [null, "Chara1", "Chara2", "Chara3", "Chara4", "Chara5"],
-        prefix: "Chara", type: "ANIMA_CHARA_REF", specialCount: 1,
+        special: ["Wild"], prefix: "Chara", labelPrefix: "Chara ", type: "ANIMA_CHARA_REF",
     },
     AnimaStylePresetSwitch: {
         source: "AnimaStylePreset", defaultTitle: "Style Reference Set",
-        choices: STYLES, slots: [null, null, "Artist1", "Artist2", "Artist3", "Artist4", "Artist5"],
-        prefix: "Artist", type: "ANIMA_STYLE_REF", specialCount: 2,
+        special: STYLES.slice(0, 2), prefix: "Artist", labelPrefix: "絵師", type: "ANIMA_STYLE_REF",
     },
 };
 
-function configurePresetSchema(nodeData, spec) {
-    const optional = nodeData.input?.optional;
-    const choices = nodeData.input?.required?.choice?.[0];
-    if (!optional || !Array.isArray(choices)) return;
-    const numbered = Object.keys(optional)
-        .filter(key => new RegExp("^" + spec.prefix + "[1-9][0-9]*$").test(key))
-        .sort((a, b) => Number(a.slice(spec.prefix.length)) - Number(b.slice(spec.prefix.length)));
-    if (choices.length !== numbered.length + spec.specialCount) return;
-    spec.choices = [...choices];
-    spec.slots = [...Array(spec.specialCount).fill(null), ...numbered];
-    // Only change the frontend definition. Python still validates EVERY
-    // declared socket, including those restored from a saved workflow.
-    for (const key of numbered.slice(INITIAL_PRESETS)) delete optional[key];
+function presetNumber(name, spec) {
+    const match = new RegExp("^" + spec.prefix + "([1-9][0-9]*)$").exec(name || "");
+    return match ? Number(match[1]) : 0;
 }
-
 function visibleEntries(node, spec) {
-    const present = new Set((node.inputs || []).map(input => input.name));
-    return spec.choices.map((choice, i) => ({ choice, slot: spec.slots[i] }))
-        .filter(e => !e.slot || present.has(e.slot));
+    const numbered = (node.inputs || []).map(input => ({ slot: input.name, n: presetNumber(input.name, spec) }))
+        .filter(e => Number.isSafeInteger(e.n) && e.n > 0).sort((a, b) => a.n - b.n);
+    return [...spec.special.map(choice => ({ choice, slot: null })),
+        ...numbered.map(({slot, n}) => ({ choice: spec.labelPrefix + n, slot }))];
+}
+function rememberPresetCount(node, spec) {
+    (node.properties ??= {})[PRESET_COUNT_PROPERTY] = Math.max(INITIAL_PRESETS,
+        ...visibleEntries(node, spec).filter(e => e.slot).map(e => presetNumber(e.slot, spec)));
+}
+function repairLegacyBank(node, spec) {
+    // The previous version could serialize all 64 slots. Trim ONLY the
+    // unused tail of that legacy bank; never detach a link or a selected slot.
+    if (Number.isInteger(node.properties?.[PRESET_COUNT_PROPERTY])) return;
+    const entries = visibleEntries(node, spec).filter(e => e.slot);
+    if (entries.length === 64 && presetNumber(entries.at(-1).slot, spec) === 64) {
+        const used = entries.filter(e => node.inputs.find(p => p.name === e.slot)?.link != null ||
+            widget(node, "choice")?.value === e.choice);
+        const keep = Math.max(INITIAL_PRESETS, ...used.map(e => presetNumber(e.slot, spec)));
+        for (let i = node.inputs.length - 1; i >= 0; i--) {
+            if (presetNumber(node.inputs[i].name, spec) > keep && node.inputs[i].link == null)
+                node.removeInput(i);
+        }
+    }
+    rememberPresetCount(node, spec);
 }
 function presetLabels(node, spec, entries) {
     const raw = entries.map(({choice, slot}) => {
@@ -334,10 +343,10 @@ function installPresetLabels(node, spec) {
     installedPresetLabels.set(node, refresh);
 
     const add = node.addWidget("button", "+1 preset", null, () => {
-        const present = new Set((node.inputs || []).map(p => p.name));
-        const key = spec.slots.find(slot => slot && !present.has(slot));
-        if (!key) return;
-        node.addInput(key, spec.type);
+        const n = Math.max(0, ...visibleEntries(node, spec).filter(e => e.slot)
+            .map(e => presetNumber(e.slot, spec))) + 1;
+        node.addInput(spec.prefix + n, spec.type);
+        rememberPresetCount(node, spec);
         refresh();
         node.graph?.change();
         node.setDirtyCanvas?.(true, true);
@@ -354,6 +363,7 @@ function installPresetLabels(node, spec) {
         const index = node.inputs.findIndex(p => p.name === last.slot);
         if (index < 0 || node.inputs[index].link != null || widget(node, "choice")?.value === last.choice) return;
         node.removeInput(index);
+        rememberPresetCount(node, spec);
         refresh();
         node.graph?.change();
         node.setDirtyCanvas?.(true, true);
@@ -378,6 +388,7 @@ function installPresetLabels(node, spec) {
     node.onGraphConfigured = function (...args) {
         const result = configured?.apply(this, args);
         observePresetGraph(this.graph);
+        repairLegacyBank(this, spec);
         refresh();
         return result;
     };
@@ -391,7 +402,11 @@ function refreshPresetGraph(graph) {
     observePresetGraph(graph);
     for (const node of graph.nodes || graph._nodes || []) {
         const spec = presetSpec(node);
-        if (spec) installPresetLabels(node, spec)();
+        if (spec) {
+            const refresh = installPresetLabels(node, spec);
+            repairLegacyBank(node, spec);
+            refresh();
+        }
         if (node.subgraph) refreshPresetGraph(node.subgraph);
     }
 }
@@ -411,10 +426,6 @@ function observePresetGraph(graph) {
 
 app.registerExtension({
     name: "Anima.ReferencePresetLabels",
-    beforeRegisterNodeDef(_nodeType, nodeData) {
-        const spec = PRESET_LABELS[nodeData.name];
-        if (spec) configurePresetSchema(nodeData, spec);
-    },
     nodeCreated(node) {
         const spec = presetSpec(node);
         if (spec) installPresetLabels(node, spec);

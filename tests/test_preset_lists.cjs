@@ -10,13 +10,12 @@ test("preset list adds typed sockets, shows named choices and preserves restored
     const source = fs.readFileSync(path.join(__dirname, "../js/anima_reference_profiles.js"), "utf8");
     vm.runInNewContext(source.replace(/^import .*;$/gm, ""), { app });
     const ext = extensions.find(x => x.name === "Anima.ReferencePresetLabels");
-    const keys = Array.from({ length: 7 }, (_, i) => "Artist" + (i + 1));
+    const keys = Array.from({ length: 5 }, (_, i) => "Artist" + (i + 1));
     const values = ["指定なし", "Danbooru Direct", ...keys.map((_, i) => "絵師" + (i + 1))];
     const data = { name: "AnimaStylePresetSwitch", input: {
         required: { choice: [values] },
         optional: { Danbooru: ["IMAGE"], ...Object.fromEntries(keys.map(k => [k, ["ANIMA_STYLE_REF"]])) }
     }};
-    ext.beforeRegisterNodeDef(null, data);
     assert.deepEqual(Object.keys(data.input.optional), ["Danbooru", ...keys.slice(0, 5)]);
     function createNode(extra = []) {
         const n = {
@@ -54,4 +53,16 @@ test("preset list adds typed sockets, shows named choices and preserves restored
     assert.equal(restored.widgets[0].options.values().at(-1), "絵師6");
     assert.equal(restored.inputs.at(-1).link, 123);
     assert.equal(restored.widgets.find(w => w.name === "+1 preset").options.serialize, false);
+    const bank = Array.from({ length: 59 }, (_, i) => ({ name: "Artist" + (i + 6),
+        type: "ANIMA_STYLE_REF", link: i === 2 ? 456 : null }));
+    const legacy = createNode(bank);
+    legacy.onGraphConfigured();
+    assert.equal(legacy.inputs.at(-1).name, "Artist8");
+    assert.equal(legacy.inputs.at(-1).link, 456);
+    assert.equal(legacy.inputs.length, 9);
+    legacy.widgets.find(w => w.name === "+1 preset").callback();
+    assert.equal(legacy.inputs.at(-1).name, "Artist9");
+    assert.equal(legacy.inputs.length, 10);
+    legacy.onGraphConfigured();
+    assert.equal(legacy.inputs.length, 10);
 });

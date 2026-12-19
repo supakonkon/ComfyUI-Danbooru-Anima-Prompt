@@ -298,11 +298,34 @@ NODE_DISPLAY_NAME_MAPPINGS.update({
     "AnimaWiredStyleSnapRefs": "Style SnapRefs (Wired)",
 })
 
-# A preset is a typed pair, not two unrelated sockets on the final router.
-# Declare every supported socket to ComfyUI so prompt validation and lazy
-# dependency resolution still apply to presets added by the front end.
-# The UI starts with the original five; only explicitly added slots are shown.
-PRESET_CAPACITY = 64
+# Enumerate only the initial sockets in object_info; accept additional typed
+# sockets by name via ComfyUI's documented V1 dynamic optional input mechanism.
+# No preallocated bank, no finite combo table.
+class PresetInputs(dict):
+    def __init__(self, initial, prefix, socket_type):
+        super().__init__(initial)
+        self.pattern = re.compile(re.escape(prefix) + r"[1-9][0-9]*")
+        self.socket_type = socket_type
+
+    def __contains__(self, key):
+        return super().__contains__(key) or (
+            isinstance(key, str) and self.pattern.fullmatch(key) is not None)
+
+    def __getitem__(self, key):
+        if super().__contains__(key):
+            return super().__getitem__(key)
+        if key in self:
+            return (self.socket_type, {"lazy": True})
+        raise KeyError(key)
+
+
+def preset_key(choice, label_prefix, socket_prefix):
+    if isinstance(choice, str):
+        match = re.fullmatch(re.escape(label_prefix) + r"([1-9][0-9]*)", choice)
+        if match:
+            return socket_prefix + match.group(1)
+    raise ValueError("Unknown reference preset: " + str(choice))
+
 class AnimaCharaPreset:
     CATEGORY = "Danbooru Anima"
     FUNCTION = "pack"
@@ -343,20 +366,35 @@ class AnimaCharaPresetSwitch:
     FUNCTION = "select"
     RETURN_TYPES = ("ANIMA_CHARA_REF",)
     RETURN_NAMES = ("Selected Chara",)
-    KEYS = ("Wild",) + tuple(f"Chara{i}" for i in range(1, PRESET_CAPACITY + 1))
-    CHOICES = ("Wild",) + tuple(f"Chara {i}" for i in range(1, PRESET_CAPACITY + 1))
+    KEYS = ("Wild",) + tuple(f"Chara{i}" for i in range(1, 6))
+    CHOICES = CHARS
 
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {"choice": (list(cls.CHOICES), {"default": cls.CHOICES[0]})},
-                "optional": {k: ("ANIMA_CHARA_REF", {"lazy": True}) for k in cls.KEYS}}
+                "optional": PresetInputs({k: ("ANIMA_CHARA_REF", {"lazy": True}) for k in cls.KEYS},
+                                         "Chara", "ANIMA_CHARA_REF")}
+
+    @staticmethod
+    def _key(choice):
+        return "Wild" if choice == "Wild" else preset_key(choice, "Chara ", "Chara")
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, choice):
+        if choice is None:  # linked widget value is validated at execution
+            return True
+        try:
+            cls._key(choice)
+            return True
+        except ValueError as exc:
+            return str(exc)
 
     def check_lazy_status(self, choice, **presets):
-        key = self.KEYS[self.CHOICES.index(choice)]
+        key = self._key(choice)
         return [key] if presets.get(key) is None else []
 
     def select(self, choice, **presets):
-        key = self.KEYS[self.CHOICES.index(choice)]
+        key = self._key(choice)
         pair = presets.get(key)
         if pair is None:
             raise ValueError("Missing Chara preset: " + choice)
@@ -397,8 +435,8 @@ class AnimaStylePresetSwitch:
     INPUT_IS_LIST = True
     RETURN_TYPES = AnimaStyleSnapRefs.RETURN_TYPES
     RETURN_NAMES = AnimaStyleSnapRefs.RETURN_NAMES
-    KEYS = tuple(f"Artist{i}" for i in range(1, PRESET_CAPACITY + 1))
-    CHOICES = STYLES[:2] + tuple(f"絵師{i}" for i in range(1, PRESET_CAPACITY + 1))
+    KEYS = tuple(f"Artist{i}" for i in range(1, 6))
+    CHOICES = STYLES
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -406,15 +444,34 @@ class AnimaStylePresetSwitch:
             "choice": (list(cls.CHOICES), {"default": cls.CHOICES[0]}),
             "style_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05}),
             "use_style2": ("BOOLEAN", {"default": False, "label_on": "Style2 ON", "label_off": "Style2 OFF"}),
-        }, "optional": {"Danbooru": ("IMAGE", {"lazy": True}),
-                         **{k: ("ANIMA_STYLE_REF", {"lazy": True}) for k in cls.KEYS}}}
+        }, "optional": PresetInputs({"Danbooru": ("IMAGE", {"lazy": True}),
+                                     **{k: ("ANIMA_STYLE_REF", {"lazy": True}) for k in cls.KEYS}},
+                                    "Artist", "ANIMA_STYLE_REF")}
+
+    @staticmethod
+    def _key(choice):
+        if choice == STYLES[0]:
+            return None
+        if choice == STYLES[1]:
+            return "Danbooru"
+        return preset_key(choice, "絵師", "Artist")
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, choice):
+        try:
+            value = single(choice, "Style choice")
+            if value is not None:
+                cls._key(value)
+            return True
+        except ValueError as exc:
+            return str(exc)
 
     def _selection(self, choice, style_strength):
-        index = self.CHOICES.index(single(choice, "Style choice"))
+        key = self._key(single(choice, "Style choice"))
         strength = float(single(style_strength, "Style strength"))
-        if index == 0 or strength <= 0:
+        if key is None or strength <= 0:
             return None, 0.0
-        return ("Danbooru" if index == 1 else self.KEYS[index - 2]), strength
+        return key, strength
 
     def check_lazy_status(self, choice, style_strength, use_style2, **presets):
         key, _ = self._selection(choice, style_strength)
