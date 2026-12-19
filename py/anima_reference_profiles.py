@@ -299,6 +299,10 @@ NODE_DISPLAY_NAME_MAPPINGS.update({
 })
 
 # A preset is a typed pair, not two unrelated sockets on the final router.
+# Declare every supported socket to ComfyUI so prompt validation and lazy
+# dependency resolution still apply to presets added by the front end.
+# The UI starts with the original five; only explicitly added slots are shown.
+PRESET_CAPACITY = 64
 class AnimaCharaPreset:
     CATEGORY = "Danbooru Anima"
     FUNCTION = "pack"
@@ -339,19 +343,20 @@ class AnimaCharaPresetSwitch:
     FUNCTION = "select"
     RETURN_TYPES = ("ANIMA_CHARA_REF",)
     RETURN_NAMES = ("Selected Chara",)
-    KEYS = ("Wild", "Chara1", "Chara2", "Chara3", "Chara4", "Chara5")
+    KEYS = ("Wild",) + tuple(f"Chara{i}" for i in range(1, PRESET_CAPACITY + 1))
+    CHOICES = ("Wild",) + tuple(f"Chara {i}" for i in range(1, PRESET_CAPACITY + 1))
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"choice": (list(CHARS), {"default": CHARS[0]})},
+        return {"required": {"choice": (list(cls.CHOICES), {"default": cls.CHOICES[0]})},
                 "optional": {k: ("ANIMA_CHARA_REF", {"lazy": True}) for k in cls.KEYS}}
 
     def check_lazy_status(self, choice, **presets):
-        key = self.KEYS[CHARS.index(choice)]
+        key = self.KEYS[self.CHOICES.index(choice)]
         return [key] if presets.get(key) is None else []
 
     def select(self, choice, **presets):
-        key = self.KEYS[CHARS.index(choice)]
+        key = self.KEYS[self.CHOICES.index(choice)]
         pair = presets.get(key)
         if pair is None:
             raise ValueError("Missing Chara preset: " + choice)
@@ -392,19 +397,20 @@ class AnimaStylePresetSwitch:
     INPUT_IS_LIST = True
     RETURN_TYPES = AnimaStyleSnapRefs.RETURN_TYPES
     RETURN_NAMES = AnimaStyleSnapRefs.RETURN_NAMES
-    KEYS = ("Artist1", "Artist2", "Artist3", "Artist4", "Artist5")
+    KEYS = tuple(f"Artist{i}" for i in range(1, PRESET_CAPACITY + 1))
+    CHOICES = STYLES[:2] + tuple(f"絵師{i}" for i in range(1, PRESET_CAPACITY + 1))
 
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {
-            "choice": (list(STYLES), {"default": STYLES[0]}),
+            "choice": (list(cls.CHOICES), {"default": cls.CHOICES[0]}),
             "style_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05}),
             "use_style2": ("BOOLEAN", {"default": False, "label_on": "Style2 ON", "label_off": "Style2 OFF"}),
         }, "optional": {"Danbooru": ("IMAGE", {"lazy": True}),
                          **{k: ("ANIMA_STYLE_REF", {"lazy": True}) for k in cls.KEYS}}}
 
     def _selection(self, choice, style_strength):
-        index = STYLES.index(single(choice, "Style choice"))
+        index = self.CHOICES.index(single(choice, "Style choice"))
         strength = float(single(style_strength, "Style strength"))
         if index == 0 or strength <= 0:
             return None, 0.0

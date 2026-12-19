@@ -30,6 +30,10 @@ Animaなどのアニメ画像モデル向けに、Booruのタグから構図や�
 
 画像を検索して選択します。General TagsをTag Classifierへ接続し、Pose、Expression、Background、Otherを必要に応じてPromptへ合成します。元画像のキャラクターや衣装を継承する必要はありません。画像の直接出力は必要な場合だけ接続します。
 
+## 参照プリセット
+
+Chara／Style Preset Switchは従来の5枠から開始し、`+1 preset` で参照セットの入力を追加できます（各64枠まで）。追加した入力に既存と同じReference Setノードを接続すると、そのタイトルが選択肢に反映されます。接続済みまたは選択中の枠は削除せず、Workflowに追加枠と接続を保存します。既存のWild／Danbooru Direct／指定なし、人数判定、Style2、選択中の参照のみを評価するLazy動作は維持します。
+
 ## 導入
 
 ComfyUIのcustom_nodes内でこのforkを取得し、**ComfyUIが使用するPython環境**で requirements.txt の依存関係を導入して再起動します。既存のフォルダ名とノード型は維持しています。既にupstream版がある場合は同一フォルダに切り替え、二重に読み込ませないでください。

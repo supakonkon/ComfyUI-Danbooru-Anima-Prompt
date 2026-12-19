@@ -239,37 +239,53 @@ app.registerExtension({
     }
 });
 
-// Reference-set titles are presentation only. Keep the backend choice values,
-// socket names, node IDs and graph layout unchanged.
+// Preset lists keep stable backend keys and the original first five slots.
+// Extra typed slots are declared by Python, but materialized only by +1.
+const INITIAL_PRESETS = 5;
 const PRESET_LABELS = {
     AnimaCharaPresetSwitch: {
-        source: "AnimaCharaPreset",
-        defaultTitle: "Chara Reference Set",
-        choices: CHARS,
-        slots: [null, "Chara1", "Chara2", "Chara3", "Chara4", "Chara5"],
+        source: "AnimaCharaPreset", defaultTitle: "Chara Reference Set",
+        choices: CHARS, slots: [null, "Chara1", "Chara2", "Chara3", "Chara4", "Chara5"],
+        prefix: "Chara", type: "ANIMA_CHARA_REF", specialCount: 1,
     },
     AnimaStylePresetSwitch: {
-        source: "AnimaStylePreset",
-        defaultTitle: "Style Reference Set",
-        choices: STYLES,
-        slots: [null, null, "Artist1", "Artist2", "Artist3", "Artist4", "Artist5"],
+        source: "AnimaStylePreset", defaultTitle: "Style Reference Set",
+        choices: STYLES, slots: [null, null, "Artist1", "Artist2", "Artist3", "Artist4", "Artist5"],
+        prefix: "Artist", type: "ANIMA_STYLE_REF", specialCount: 2,
     },
 };
 
-function presetLabels(node, spec) {
-    const raw = spec.choices.map((choice, i) => {
-        const slot = spec.slots[i];
+function configurePresetSchema(nodeData, spec) {
+    const optional = nodeData.input?.optional;
+    const choices = nodeData.input?.required?.choice?.[0];
+    if (!optional || !Array.isArray(choices)) return;
+    const numbered = Object.keys(optional)
+        .filter(key => new RegExp("^" + spec.prefix + "[1-9][0-9]*$").test(key))
+        .sort((a, b) => Number(a.slice(spec.prefix.length)) - Number(b.slice(spec.prefix.length)));
+    if (choices.length !== numbered.length + spec.specialCount) return;
+    spec.choices = [...choices];
+    spec.slots = [...Array(spec.specialCount).fill(null), ...numbered];
+    // Only change the frontend definition. Python still validates EVERY
+    // declared socket, including those restored from a saved workflow.
+    for (const key of numbered.slice(INITIAL_PRESETS)) delete optional[key];
+}
+
+function visibleEntries(node, spec) {
+    const present = new Set((node.inputs || []).map(input => input.name));
+    return spec.choices.map((choice, i) => ({ choice, slot: spec.slots[i] }))
+        .filter(e => !e.slot || present.has(e.slot));
+}
+function presetLabels(node, spec, entries) {
+    const raw = entries.map(({choice, slot}) => {
         if (!slot || !node.graph) return choice;
         const source = inputNode(node, slot);
         if (source?.type !== spec.source) return choice;
         const title = String(source.title || "").trim();
         return title && title !== spec.defaultTitle ? title : choice;
     });
-    // Different IDs may deliberately have the same title. Disambiguate only
-    // collisions in the menu, without changing either stored choice.
     return raw.map((label, i) =>
-        raw.indexOf(label) !== raw.lastIndexOf(label) && spec.slots[i]
-            ? label + " [" + spec.choices[i] + "]"
+        raw.indexOf(label) !== raw.lastIndexOf(label) && entries[i].slot
+            ? label + " [" + entries[i].choice + "]"
             : label
     );
 }
@@ -278,29 +294,36 @@ function presetLabels(node, spec) {
 // classic canvas. Do not depend on the legacy canvas drawing callback.
 const installedPresetLabels = new WeakMap();
 const observedPresetGraphs = new WeakSet();
-const presetSpec = node => PRESET_LABELS[node?.comfyClass || node?.type];
+const presetSpec = node => PRESET_LABELS[node?.comfyClass || node?.type || node?.constructor?.comfyClass];
 
 function installPresetLabels(node, spec) {
     if (installedPresetLabels.has(node)) return installedPresetLabels.get(node);
+    let labelsByChoice = new Map();
     let previousLabels = null;
+    let previousChoices = null;
+    const currentChoices = () => visibleEntries(node, spec).map(e => e.choice);
     const refresh = () => {
         const choice = widget(node, "choice");
         if (!choice?.options) return;
-        const labels = presetLabels(node, spec);
-        const changed = !previousLabels || labels.some((label, i) => label !== previousLabels[i]);
+        const entries = visibleEntries(node, spec);
+        const values = entries.map(e => e.choice);
+        const labels = presetLabels(node, spec, entries);
+        const changed = !previousLabels || labels.length !== previousLabels.length ||
+            labels.some((label, i) => label !== previousLabels[i]) ||
+            !previousChoices || values.some((value, i) => value !== previousChoices[i]);
+        labelsByChoice = new Map(entries.map((e, i) => [e.choice, labels[i]]));
+        // A dynamic value provider also works when the native combo is
+        // promoted onto a subgraph host: its copied provider sees the same list.
+        if (choice.options.values !== currentChoices) choice.options.values = currentChoices;
         if (changed || typeof choice.options.getOptionLabel !== "function") {
-            // Assign a new callback when titles change so Vue's computed
-            // options also invalidate, without changing the canonical values.
-            choice.options.getOptionLabel = value => {
-                const i = spec.choices.indexOf(value);
-                return i < 0 ? String(value ?? "") : labels[i];
-            };
+            choice.options.getOptionLabel = value => labelsByChoice.get(value) ?? String(value ?? "");
             previousLabels = labels;
+            previousChoices = values;
         }
         let dirty = changed;
-        for (let i = 0; i < spec.slots.length; i++) {
-            if (!spec.slots[i]) continue;
-            const input = node.inputs?.find(p => p.name === spec.slots[i]);
+        for (let i = 0; i < entries.length; i++) {
+            if (!entries[i].slot) continue;
+            const input = node.inputs?.find(p => p.name === entries[i].slot);
             if (input && input.label !== labels[i]) {
                 input.label = labels[i];
                 dirty = true;
@@ -309,6 +332,35 @@ function installPresetLabels(node, spec) {
         if (dirty) node.setDirtyCanvas?.(true, true);
     };
     installedPresetLabels.set(node, refresh);
+
+    const add = node.addWidget("button", "+1 preset", null, () => {
+        const present = new Set((node.inputs || []).map(p => p.name));
+        const key = spec.slots.find(slot => slot && !present.has(slot));
+        if (!key) return;
+        node.addInput(key, spec.type);
+        refresh();
+        node.graph?.change();
+        node.setDirtyCanvas?.(true, true);
+    }, { serialize: false });
+    add.serialize = false;
+    add.options.serialize = false;
+
+    const remove = node.addWidget("button", "−1 empty preset", null, () => {
+        // Never detach a connected preset, remove a selected value, or alter
+        // the original five socket positions used by existing workflows.
+        const entries = visibleEntries(node, spec).filter(e => e.slot);
+        if (entries.length <= INITIAL_PRESETS) return;
+        const last = entries.at(-1);
+        const index = node.inputs.findIndex(p => p.name === last.slot);
+        if (index < 0 || node.inputs[index].link != null || widget(node, "choice")?.value === last.choice) return;
+        node.removeInput(index);
+        refresh();
+        node.graph?.change();
+        node.setDirtyCanvas?.(true, true);
+    }, { serialize: false });
+    remove.serialize = false;
+    remove.options.serialize = false;
+
     const added = node.onAdded;
     node.onAdded = function (...args) {
         const result = added?.apply(this, args);
@@ -359,6 +411,10 @@ function observePresetGraph(graph) {
 
 app.registerExtension({
     name: "Anima.ReferencePresetLabels",
+    beforeRegisterNodeDef(_nodeType, nodeData) {
+        const spec = PRESET_LABELS[nodeData.name];
+        if (spec) configurePresetSchema(nodeData, spec);
+    },
     nodeCreated(node) {
         const spec = presetSpec(node);
         if (spec) installPresetLabels(node, spec);

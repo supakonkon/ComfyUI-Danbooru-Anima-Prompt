@@ -26,6 +26,21 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(route.route("1girl,1boy",True,A=A),(a,b,False,"1girl,1boy, alice, dress","alice","dress"))
         self.assertEqual(route.route("2girls",True,A=A,B=B),(a,c,True,"2girls, alice, beth, dress, coat","alice, beth","dress, coat"))
         self.assertEqual(route.route("2girls",False,A=A,B=B)[5],"")
+    def test_added_presets_are_declared_and_lazy(self):
+        a, b = Image(), Image()
+        chara = r.AnimaCharaPresetSwitch()
+        style = r.AnimaStylePresetSwitch()
+        A, = r.AnimaCharaPreset().pack(a, "alice", "dress", b)
+        S, = r.AnimaStylePreset().pack(a, b)
+        self.assertEqual(chara.INPUT_TYPES()["optional"]["Chara6"], ("ANIMA_CHARA_REF", {"lazy": True}))
+        self.assertIn("Chara 6", chara.INPUT_TYPES()["required"]["choice"][0])
+        self.assertEqual(chara.check_lazy_status("Chara 6", Chara1=A), ["Chara6"])
+        self.assertIs(chara.select("Chara 6", Chara6=A)[0], A)
+        self.assertEqual(style.INPUT_TYPES()["optional"]["Artist6"], ("ANIMA_STYLE_REF", {"lazy": True}))
+        self.assertIn("絵師6", style.INPUT_TYPES()["required"]["choice"][0])
+        self.assertEqual(style.check_lazy_status(["絵師6"], [1.0], [True], Artist1=[S]), ["Artist6"])
+        self.assertEqual(style.route(["絵師6"], [1.0], [True], Artist6=[S]), (a,b,1.0))
+
     def test_style(self):
         a,b=Image(),Image()
         pair,=r.AnimaStylePreset().pack(a,b)
