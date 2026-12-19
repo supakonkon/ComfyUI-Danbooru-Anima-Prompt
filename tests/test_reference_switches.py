@@ -17,7 +17,7 @@ class PresetTests(unittest.TestCase):
         A, = pack.pack(a,"alice","dress",b)
         B, = pack.pack(c,"beth","coat",d)
         switch = r.AnimaCharaPresetSwitch()
-        for choice,key in zip(r.CHARS,switch.KEYS):
+        for choice,key in zip(r.CHARS, ('Wild', *(f'Chara{i}' for i in range(1, 6)))):
             self.assertEqual(switch.check_lazy_status(choice),[key])
             self.assertIs(switch.select(choice,**{key:A})[0],A)
         route = r.AnimaCharaPairRouter()
@@ -34,7 +34,7 @@ class PresetTests(unittest.TestCase):
         S, = r.AnimaStylePreset().pack(a, b)
         self.assertEqual(chara.INPUT_TYPES()["optional"]["Chara6"], ("ANIMA_CHARA_REF", {"lazy": True}))
         self.assertNotIn("Chara 6", chara.INPUT_TYPES()["required"]["choice"][0])
-        self.assertEqual(list(chara.INPUT_TYPES()["optional"]), list(chara.KEYS))
+        self.assertEqual(list(chara.INPUT_TYPES()["optional"]), ["Wild", "Chara1"])
         self.assertIn("Chara65", chara.INPUT_TYPES()["optional"])
         self.assertNotIn("Unrelated", chara.INPUT_TYPES()["optional"])
         self.assertIs(chara.VALIDATE_INPUTS("Chara 65"), True)
@@ -43,7 +43,7 @@ class PresetTests(unittest.TestCase):
         self.assertIs(chara.select("Chara 6", Chara6=A)[0], A)
         self.assertEqual(style.INPUT_TYPES()["optional"]["Artist6"], ("ANIMA_STYLE_REF", {"lazy": True}))
         self.assertNotIn("絵師6", style.INPUT_TYPES()["required"]["choice"][0])
-        self.assertEqual(list(style.INPUT_TYPES()["optional"]), ["Danbooru", *style.KEYS])
+        self.assertEqual(list(style.INPUT_TYPES()["optional"]), ["Danbooru", "Artist1"])
         self.assertIn("Artist65", style.INPUT_TYPES()["optional"])
         self.assertIs(style.VALIDATE_INPUTS(["絵師65"]), True)
         self.assertEqual(style.route(["絵師65"], [1.0], [True], Artist65=[S]), (a,b,1.0))
@@ -57,7 +57,7 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(switch.check_lazy_status(["指定なし"],[1.0],[True]),[])
         self.assertEqual(switch.route(["指定なし"],[1.0],[True]),(None,None,0.0))
         self.assertEqual(switch.route(["Danbooru Direct"],[1.0],[True],Danbooru=[a]),(a,None,1.0))
-        for name,key in zip(r.STYLES[2:],switch.KEYS):
+        for name,key in zip(r.STYLES[2:], (f'Artist{i}' for i in range(1, 6))):
             self.assertEqual(switch.check_lazy_status([name],[1.0],[True]),[key])
             self.assertEqual(switch.route([name],[1.0],[True],**{key:[pair]}),(a,b,1.0))
             self.assertEqual(switch.route([name],[1.0],[False],**{key:[pair]}),(a,None,1.0))

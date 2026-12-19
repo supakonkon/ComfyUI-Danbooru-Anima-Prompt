@@ -4,65 +4,88 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 
-test("preset list adds typed sockets, shows named choices and preserves restored links", () => {
+test("both preset switches autogrow on connection and preserve saved sockets and choice", () => {
     const extensions = [];
-    const app = { registerExtension: x => extensions.push(x), configuringGraph: false };
+    const graph = { nodes: [], change() {} };
+    const app = { registerExtension: x => extensions.push(x), configuringGraph: false, rootGraph: graph };
     const source = fs.readFileSync(path.join(__dirname, "../js/anima_reference_profiles.js"), "utf8");
     vm.runInNewContext(source.replace(/^import .*;$/gm, ""), { app });
     const ext = extensions.find(x => x.name === "Anima.ReferencePresetLabels");
-    const keys = Array.from({ length: 5 }, (_, i) => "Artist" + (i + 1));
-    const values = ["指定なし", "Danbooru Direct", ...keys.map((_, i) => "絵師" + (i + 1))];
-    const data = { name: "AnimaStylePresetSwitch", input: {
-        required: { choice: [values] },
-        optional: { Danbooru: ["IMAGE"], ...Object.fromEntries(keys.map(k => [k, ["ANIMA_STYLE_REF"]])) }
-    }};
-    assert.deepEqual(Object.keys(data.input.optional), ["Danbooru", ...keys.slice(0, 5)]);
-    function createNode(extra = []) {
-        const n = {
-            type: data.name,
-            inputs: [...Object.keys(data.input.optional).map(name => ({ name, link: null })), ...extra],
-            widgets: [{name: "choice", value: "指定なし", options: { values }}],
-            graph: { change() {} },
-            getInputNode(index) { return this.inputs[index]?.source; },
-            addWidget(type, name, value, callback, options) {
-                const w = {type, name, value, callback, options};
-                this.widgets.push(w);
-                return w;
-            },
-            addInput(name, type) { this.inputs.push({ name, type, link: null }); },
-            removeInput(i) { this.inputs.splice(i, 1); },
-            setDirtyCanvas() {}
-        };
-        ext.nodeCreated(n);
-        return n;
-    }
-    const n = createNode(), choice = n.widgets[0];
-    assert.deepEqual(Array.from(choice.options.values()), values.slice(0, 7));
-    n.widgets.find(w => w.name === "+1 preset").callback();
-    assert.equal(n.inputs.at(-1).name, "Artist6");
-    assert.equal(n.inputs.at(-1).type, "ANIMA_STYLE_REF");
-    assert.equal(choice.options.values().at(-1), "絵師6");
-    n.inputs.at(-1).link = 123;
-    n.inputs.at(-1).source = { type: "AnimaStylePreset", title: "My style" };
-    n.onConnectionsChange();
-    assert.equal(choice.options.getOptionLabel("絵師6"), "My style");
-    n.widgets.find(w => w.name === "−1 empty preset").callback();
-    assert.equal(n.inputs.at(-1).link, 123);
 
-    const restored = createNode([{ name: "Artist6", type: "ANIMA_STYLE_REF", link: 123 }]);
-    assert.equal(restored.widgets[0].options.values().at(-1), "絵師6");
-    assert.equal(restored.inputs.at(-1).link, 123);
-    assert.equal(restored.widgets.find(w => w.name === "+1 preset").options.serialize, false);
-    const bank = Array.from({ length: 59 }, (_, i) => ({ name: "Artist" + (i + 6),
-        type: "ANIMA_STYLE_REF", link: i === 2 ? 456 : null }));
-    const legacy = createNode(bank);
-    legacy.onGraphConfigured();
-    assert.equal(legacy.inputs.at(-1).name, "Artist8");
-    assert.equal(legacy.inputs.at(-1).link, 456);
-    assert.equal(legacy.inputs.length, 9);
-    legacy.widgets.find(w => w.name === "+1 preset").callback();
-    assert.equal(legacy.inputs.at(-1).name, "Artist9");
-    assert.equal(legacy.inputs.length, 10);
-    legacy.onGraphConfigured();
-    assert.equal(legacy.inputs.length, 10);
+    for (const spec of [
+        { node: "AnimaCharaPresetSwitch", source: "AnimaCharaPreset", prefix: "Chara",
+          label: "Chara ", type: "ANIMA_CHARA_REF", special: "Wild", specialChoices: ["Wild"] },
+        { node: "AnimaStylePresetSwitch", source: "AnimaStylePreset", prefix: "Artist",
+          label: "絵師", type: "ANIMA_STYLE_REF", special: "Danbooru",
+          specialChoices: ["指定なし", "Danbooru Direct"] }
+    ]) {
+        const initialValues = [...spec.specialChoices, spec.label + "1"];
+        function createNode(inputs, selected = initialValues[0]) {
+            const n = {
+                type: spec.node,
+                inputs: [{ name: spec.special, link: null }, ...inputs],
+                widgets: [{ name: "choice", value: selected, options: { values: [...initialValues] } }],
+                graph,
+                getInputNode(index) { return this.inputs[index]?.source; },
+                addInput(name, type) { this.inputs.push({ name, type, link: null }); },
+                removeInput() { assert.fail("Existing inputs must not be removed"); },
+                addWidget() { assert.fail("No custom add/remove buttons"); },
+                setDirtyCanvas() {}
+            };
+            graph.nodes.push(n);
+            ext.nodeCreated(n);
+            return n;
+        }
+        function port(i, link = null) {
+            return { name: spec.prefix + i, type: spec.type, link };
+        }
+        function connect(n, i, link) {
+            const slot = n.inputs.findIndex(p => p.name === spec.prefix + i);
+            n.inputs[slot].link = link;
+            n.inputs[slot].source = { type: spec.source, title: "Reference " + i };
+            n.onConnectionsChange(1, slot, true, { id: link }, n.inputs[slot]);
+        }
+
+        const n = createNode([port(1)]);
+        const choice = n.widgets[0], promotedProvider = choice.options.values;
+        assert.equal(n.inputs.length, 2);
+        connect(n, 1, 10);
+        assert.equal(n.inputs.length, 3);
+        assert.equal(n.inputs.at(-1).name, spec.prefix + "2");
+        assert.equal(n.inputs.at(-1).link, null);
+        assert.equal(n.inputs.at(-1).type, spec.type);
+        assert.equal(choice.options.getOptionLabel(spec.label + "1"), "Reference 1");
+        assert.equal(promotedProvider().at(-1), spec.label + "2");
+        connect(n, 1, 10);
+        n.onConnectionsChange(2, 0, true, null, null);
+        assert.equal(n.inputs.length, 3);
+        choice.value = spec.label + "2";
+        connect(n, 2, 20);
+        assert.equal(n.inputs.at(-1).name, spec.prefix + "3");
+        assert.equal(choice.value, spec.label + "2");
+
+        // The restored graph owns its existing sockets; the object_info
+        // definition is not the source of truth. Restore beyond the old five.
+        app.configuringGraph = true;
+        const saved = [port(1, 101), port(2, 102), port(3, 103),
+                       port(4, 104), port(5, 105), port(6, 106), port(7, 107)];
+        const restored = createNode(saved, spec.label + "7");
+        restored.properties = { anima_preset_count: 5 }; // old extension metadata
+        restored.onConfigure({});
+        assert.equal(restored.inputs.length, 8);
+        app.configuringGraph = false;
+        restored.onAfterGraphConfigured();
+        const restoredChoice = restored.widgets[0];
+        assert.deepEqual(restored.inputs.slice(1, 8).map(p => p.link), [101, 102, 103, 104, 105, 106, 107]);
+        assert.equal(restored.inputs.at(-1).name, spec.prefix + "8");
+        assert.equal(restoredChoice.value, spec.label + "7");
+        assert.equal(restoredChoice.options.values().at(-1), spec.label + "8");
+        // Simulate the real frontend replacing choices from object_info.
+        restoredChoice.options.values = [...initialValues];
+        ext.refreshComboInNodes();
+        assert.equal(restoredChoice.value, spec.label + "7");
+        assert.equal(restoredChoice.options.values().at(-1), spec.label + "8");
+        ext.afterLoadGraph();
+        assert.equal(restored.inputs.length, 9);
+    }
 });

@@ -366,8 +366,10 @@ class AnimaCharaPresetSwitch:
     FUNCTION = "select"
     RETURN_TYPES = ("ANIMA_CHARA_REF",)
     RETURN_NAMES = ("Selected Chara",)
-    KEYS = ("Wild",) + tuple(f"Chara{i}" for i in range(1, 6))
-    CHOICES = CHARS
+    # Only the special input and one unconnected preset on a new node.
+    # Previously saved CharaN inputs are accepted dynamically by PresetInputs.
+    KEYS = ("Wild", "Chara1")
+    CHOICES = CHARS[:2]
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -435,8 +437,8 @@ class AnimaStylePresetSwitch:
     INPUT_IS_LIST = True
     RETURN_TYPES = AnimaStyleSnapRefs.RETURN_TYPES
     RETURN_NAMES = AnimaStyleSnapRefs.RETURN_NAMES
-    KEYS = tuple(f"Artist{i}" for i in range(1, 6))
-    CHOICES = STYLES
+    KEYS = ("Artist1",)
+    CHOICES = STYLES[:3]
 
     @classmethod
     def INPUT_TYPES(cls):
