@@ -28,7 +28,7 @@ Animaなどのアニメ画像モデル向けに、Booruのタグから構図や�
 
 ![Danbooru Browser](docs/ui/db.png)
 
-画像を検索して選択します。General TagsをTag Classifierへ接続し、Pose、Expression、Background、Otherを必要に応じてPromptへ合成します。元画像のキャラクターや衣装を継承する必要はありません。画像の直接出力は必要な場合だけ接続します。
+画像を検索して選択します。タグは投稿APIの全タグ・カテゴリ別タグを照合し、分類にはAPIのカテゴリ情報を優先します。保存された選択情報や画像キャッシュをタグの正本にせず、取得不能時は保存済みHistoryを明示的に再利用するかエラーにします。既存の出力ブラックリスト・融合カテゴリ条件は維持します。General TagsをTag Classifierへ接続し、Pose、Expression、Background、Otherを必要に応じてPromptへ合成します。元画像のキャラクターや衣装を継承する必要はありません。画像の直接出力は必要な場合だけ接続します。
 
 ## 参照プリセット
 

@@ -36,6 +36,7 @@ class ArchiveTests(unittest.TestCase):
         db._post_from_selection = lambda hint,pid: None
         db.get_tag_categories_batch = lambda tags: {}
         db.classify_tags = lambda tags, categories: {k:list(tags) if k=="all" else [] for k in h._GROUPS}
+        db._classify_post_tags = lambda post: (db.classify_tags(post["tag_string"].split(), {}), {})
         db._tensor_from_image_bytes = lambda raw: raw
         sys.modules[db.__name__] = db
         h._download = lambda url: self.raw if url else None
@@ -68,6 +69,12 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(groups["all"],["1girl","test"])
         h.record(pids,"modal:job2")
         self.assertEqual(h.list_entries()[0]["use_count"],2)
+
+    def test_hint_cannot_replace_archived_tags(self):
+        h.prepare(123)
+        self.post = None
+        meta = h.prepare(123, {"post_id": 123, "tags": "flower"})
+        self.assertEqual(meta["classified"]["all"], ["1girl", "test"])
 
     def test_remove_history_without_breaking_archived_reference(self):
         p = self.prompt()

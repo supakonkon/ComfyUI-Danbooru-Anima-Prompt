@@ -179,34 +179,29 @@ def prepare(pid, hint=None):
         meta.setdefault("events", [])
         meta.setdefault("files", {})
         meta["files"] = dict(meta["files"])
-        # Search/selection hints can be stale. Prefer fresh data when available.
+        # Never replace archived tags with a browser selection hint. Only
+        # verified API metadata may create or refresh an archived tag set.
         try:
             post = db._get_post_cached(int(pid))
-        except Exception:
-            post = None
-        mapped = db._post_from_selection(hint, int(pid)) if isinstance(hint, dict) else None
-        current = dict(meta.get("post") or {})
-        for source in (mapped, post):
-            if isinstance(source, dict):
-                current.update({k: v for k, v in source.items() if v not in (None, "", [], {})})
-        current["id"] = int(pid)
+            if post is not None:
+                groups, _ = db._classify_post_tags(post)
+                current = dict(post, id=int(pid), tag_string=" ".join(groups["all"]))
+                for key in ("file_url", "large_file_url", "preview_file_url", "media_asset", "file_ext"):
+                    if not current.get(key) and (old.get("post") or {}).get(key):
+                        current[key] = old["post"][key]
+                meta["classified"] = {k: groups.get(k, []) for k in _GROUPS}
+            else:
+                raise RuntimeError("Complete API metadata unavailable")
+        except Exception as exc:
+            if not old.get("classified") or not old.get("post"):
+                raise RuntimeError(f"Danbooru #{pid}: no complete recoverable tags") from exc
+            current = dict(old["post"])
+            meta["classified"] = old["classified"]
+            if set(current.get("tag_string", "").split()) != set(meta["classified"].get("all", [])):
+                raise RuntimeError(f"Danbooru #{pid}: archived tag metadata is inconsistent") from exc
+            print(f"[DanbooruAnima] archived tag fallback: {len(meta['classified']['all'])} tags", flush=True)
         tags = current.get("tag_string", "")
-        if not tags and not old:
-            raise RuntimeError(f"Danbooru #{pid}: no recoverable tags")
-        if tags:
-            try:
-                if tags != old.get("post", {}).get("tag_string") or not old.get("classified"):
-                    tag_list = tags.split()
-                    groups = db.classify_tags(tag_list, db.get_tag_categories_batch(tag_list))
-                    meta["classified"] = {k: groups.get(k, []) for k in _GROUPS}
-            except Exception:
-                if not old.get("classified"):
-                    raise
-                # Do not pair new tag text with stale classification.
-                current["tag_string"] = old["post"]["tag_string"]
         meta["post"] = current
-        if not meta.get("classified"):
-            raise RuntimeError(f"Danbooru #{pid}: no recoverable classified tags")
         urls = {
             "original": [current.get("file_url")],
             "reference": [current.get("large_file_url"), current.get("preview_file_url"),
