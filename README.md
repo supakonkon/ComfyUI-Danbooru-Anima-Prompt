@@ -1,5 +1,8 @@
 # ComfyUI Danbooru Anima Prompt
 
+[![CI](https://github.com/supakonkon/ComfyUI-Danbooru-Anima-Prompt/actions/workflows/history-ci.yml/badge.svg?branch=main&event=push)](https://github.com/supakonkon/ComfyUI-Danbooru-Anima-Prompt/actions/workflows/history-ci.yml?query=branch%3Amain+event%3Apush)
+
+
 [English](README.en.md) · [中国語原文](README.zh.md)
 
 Animaなどのアニメ画像モデル向けに、Booruのタグから構図やプロンプトを組み立てるComfyUI拡張です。このforkはプロンプト生成に必要な機能を中心に、サーバー運用時の攻撃面を縮小しています。
@@ -25,7 +28,11 @@ Animaなどのアニメ画像モデル向けに、Booruのタグから構図や�
 
 ![Danbooru Browser](docs/ui/db.png)
 
-画像を検索して選択します。General TagsをTag Classifierへ接続し、Pose、Expression、Background、Otherを必要に応じてPromptへ合成します。元画像のキャラクターや衣装を継承する必要はありません。画像の直接出力は必要な場合だけ接続します。
+画像を検索して選択します。タグは投稿APIの全タグ・カテゴリ別タグを照合し、分類にはAPIのカテゴリ情報を優先します。保存された選択情報や画像キャッシュをタグの正本にせず、取得不能時は保存済みHistoryを明示的に再利用するかエラーにします。既存の出力ブラックリスト・融合カテゴリ条件は維持します。General TagsをTag Classifierへ接続し、Pose、Expression、Background、Otherを必要に応じてPromptへ合成します。元画像のキャラクターや衣装を継承する必要はありません。画像の直接出力は必要な場合だけ接続します。
+
+## 参照プリセット
+
+Chara／Style Preset Switchは新規ノードでは番号付き入力1枠から開始します。最後の番号付き入力を接続すると次の空き入力が1枠自動追加されます（追加ボタン・固定枠数なし）。保存済みWorkflowでは接続済み・選択中の入力名と接続・選択値を維持し、不要な未接続枠を整理して、保持した最大番号の後ろに空き入力を1つ残します（旧64枠の増殖も復旧対象）。初期枠数への切り戻しや接続の再番号付けは行いません。接続したReference Setのタイトルが選択肢に反映され、Node定義の再読込後も選択肢は実際の入力に従います。既存のWild／Danbooru Direct／指定なし、Style2、選択中の参照のみを評価するLazy動作は維持します。Chara SnapRefsのA/B切替は明示的な2girls（2 girls／2_girls）タグのみで行い、ほかの人数タグではAの2枚を使います。
 
 ## 導入
 
@@ -59,3 +66,9 @@ ComfyUIを日本語に設定すると、操作画面・設定・説明を日本�
 - Danbooruの出力タグから `censored` を除外します。既存のブラックリストも維持します。
 - 出力プロンプトビューアーの残存ボタンとHTMLを無効化しました。
 - 日本語タグ表示：Danbooru由来の公開辞書をローカル収録（114,820件）。[出典・ライセンス](docs/tag-labels-ja-NOTICE.md)。日本語辞書にないタグは英語のまま表示します。生成用タグは変更しません。
+
+### Default tag mapping data sync
+
+The canonical `py/default_tag_mappings.json` on the fork's `main` branch is checked on demand, at most once per minute, with conditional HTTP requests. Changes apply when tags are next classified, independently of code updates or Modal deployment. The last valid remote dictionary remains active on a fetch/schema failure; the installed file is the fallback after a fresh start. No tracked file is overwritten. Set `ANIMA_DEFAULT_TAG_MAPPINGS_SYNC=0` to use the installed local dictionary only. GitHub edits still require a commit.
+
+The running ComfyUI's `/danbooru_anima/default_mapping_status` reports the effective source, GitHub blob SHA, entry count, sync errors, and the number of dictionary entries overridden by local mappings/patterns. The source may be the last valid remote dictionary while a refresh has failed.

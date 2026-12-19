@@ -52,10 +52,6 @@ from .cloud_translate import cloud_translate, load_user_translations, save_user_
 import threading
 
 # ── 分类数据缓存（避免每次点 🔍 都去 D 站查 tag category） ──
-_classified_cache = {}
-_classified_cache_lock = threading.Lock()
-_classifying_posts = set()
-_classifying_posts_lock = threading.Lock()
 
 # ── 模糊搜索缓存（内存 LRU，10 分钟过期） ─────────────
 import csv
@@ -774,38 +770,62 @@ def _post_from_selection(sel, pid=None):
     }
 
 
+def _post_tag_data(post):
+    """Preserve the API's tag union and use its authoritative categories."""
+    if not isinstance(post, dict) or not isinstance(post.get("tag_string"), str):
+        raise ValueError("Danbooru post is missing the full tag_string")
+    tags = dict.fromkeys(post["tag_string"].split())
+    categories = {}
+    for field, category in (("general", 0), ("artist", 1), ("copyright", 3),
+                            ("character", 4), ("meta", 5)):
+        raw = post.get("tag_string_" + field)
+        if isinstance(raw, str):
+            names = raw.split()
+            for tag in names:
+                tags[tag] = None
+                categories[tag] = category
+    expected = post.get("tag_count")
+    category_counts = [post.get("tag_count_" + f)
+                       for f in ("general", "artist", "copyright", "character", "meta")]
+    if all(type(n) is int and n >= 0 for n in category_counts):
+        expected = max(expected if type(expected) is int else 0, sum(category_counts))
+    if type(expected) is int and expected > len(tags):
+        raise ValueError("Danbooru post total tag count is incomplete")
+    if not tags and expected != 0:
+        raise ValueError("Danbooru post has no recoverable tags")
+    return list(tags), categories
+
+
+def _classify_post_tags(post, fallback=None):
+    tags, categories = _post_tag_data(post)
+    missing = [tag for tag in tags if tag not in categories]
+    if missing:
+        resolved = get_tag_categories_batch(missing) if fallback is None else fallback
+        categories = {**{t: resolved[t] for t in missing if t in resolved}, **categories}
+    return classify_tags(tags, categories), categories
+
+
 def _seed_post_cache(post, overwrite=False):
-    """把已有帖子写入 _post_cache，避免 execute 再打 /posts/{id}.json。"""
-    if not isinstance(post, dict):
-        return
-    pid = _norm_pid(post.get("id") or post.get("post_id"))
+    """Cache only validated API records, never client selection hints."""
+    tags, _ = _post_tag_data(post)
+    pid = _norm_pid(post.get("id"))
     if pid is None:
-        return
-    mapped = post
-    if "tag_string" not in post and ("tags" in post or "large_url" in post or "preview_url" in post):
-        mapped = _post_from_selection(post, pid) or post
-    if not mapped.get("tag_string") and not mapped.get("file_url") and not mapped.get("large_file_url"):
-        return
+        raise ValueError("Danbooru post is missing its ID")
+    mapped = dict(post, tag_string=" ".join(tags))
     with _post_cache_lock:
-        if (not overwrite) and pid in _post_cache:
+        if not overwrite and pid in _post_cache:
             old = _post_cache[pid]
             if old and time.monotonic() - old["ts"] < 300 and old.get("data"):
-                return
+                return old["data"]
         _post_cache[pid] = {"data": mapped, "ts": time.monotonic()}
         if len(_post_cache) > 200:
             for k in list(_post_cache.keys())[:40]:
                 del _post_cache[k]
-
-
-def _seed_posts_from_simplified(posts):
-    if not posts:
-        return
-    for p in posts:
-        _seed_post_cache(p)
+    return mapped
 
 
 def _get_post_cached(post_id):
-    """带缓存的 get_post_detail。key 统一成 int，网络失败不抛。"""
+    """Reuse a validated API record or obtain authoritative post detail."""
     post_id = _norm_pid(post_id)
     with _post_cache_lock:
         entry = _post_cache.get(post_id)
@@ -813,16 +833,11 @@ def _get_post_cached(post_id):
             return entry["data"]
     try:
         data = get_post_detail(post_id)
-    except Exception as e:
-        print(f"[DanbooruAnima] get_post_detail({post_id}) エラー: {e}")
-        return None
-    if data:
-        with _post_cache_lock:
-            _post_cache[post_id] = {"data": data, "ts": time.monotonic()}
-            if len(_post_cache) > 200:
-                for k in list(_post_cache.keys())[:40]:
-                    del _post_cache[k]
-    return data
+        if data and _norm_pid(data.get("id")) == post_id:
+            return _seed_post_cache(data, overwrite=True)
+    except Exception as exc:
+        print(f"[DanbooruAnima] post metadata unavailable: {type(exc).__name__}: {exc}", flush=True)
+    return None
 
 # ── browse() 完整结果缓存（点图时预计算，Run 时秒出） ──
 _result_cache = {}
@@ -925,11 +940,6 @@ def _precache_browse(post_id, original_resolution=False):
         if not post:
             return None
 
-        tag_string = post.get("tag_string", "")
-        tags = [t.strip() for t in tag_string.split() if t.strip()]
-        category_map = get_tag_categories_batch(tags)
-        groups = classify_tags(tags, category_map)
-
         plan = []
         if post.get("file_ext", "") in ("mp4", "webm", "gif") or "ugoira" in post.get("tag_string", ""):
             ma = post.get("media_asset") or {}
@@ -944,16 +954,7 @@ def _precache_browse(post_id, original_resolution=False):
         plan.append((post.get("preview_file_url"), 6))
         image_tensor = _cdn_tensor_first(plan)
 
-        result = {
-            "image": image_tensor,
-            "all": ", ".join(groups["all"]),
-            "quality_meta": ", ".join(groups["quality_meta"]),
-            "count": ", ".join(groups["count"]),
-            "character": ", ".join(groups["character"]),
-            "series": ", ".join(groups["series"]),
-            "artist": ", ".join(groups["artist"]),
-            "general": ", ".join(groups["general"]),
-        }
+        result = {"image": image_tensor}
 
         if image_tensor is not None:
             with _result_cache_lock:
@@ -1016,6 +1017,11 @@ def register_routes():
     """注册所有 API 路由"""
     history.register_routes(PromptServer.instance.routes)
 
+    @PromptServer.instance.routes.get("/danbooru_anima/default_mapping_status")
+    async def mapping_status(request):
+        from .tag_classifier import default_mappings_status
+        return web.json_response(await asyncio.to_thread(default_mappings_status))
+
     @PromptServer.instance.routes.get("/danbooru_anima/cf_status")
     async def cf_status(request):
         try:
@@ -1070,10 +1076,6 @@ def register_routes():
                 # 有总数却缓存了空列表：多半是上次超时/500，不能接着骗「没有结果」
                 if hit_posts or total <= 0:
                     print(f"[DanbooruAnima] 検索キャッシュにヒット: '{tags}'")
-                    try:
-                        _seed_posts_from_simplified(hit_posts)
-                    except Exception:
-                        pass
                     hit = dict(cached["data"] or {})
                     hit["total"] = total
                     hit["pages"] = pages
@@ -1086,21 +1088,26 @@ def register_routes():
                 return search_posts(tags, page, limit, rating, order, before_id=before_id, before_score=before_score)
 
             posts = await asyncio.to_thread(_search_blocking)
+            validated = []
+            missing_categories = set()
             for p in posts:
-                _seed_post_cache(p)
-
-            # 收集所有标签→批量查分类→嵌入搜索结果（点 🔍 秒开）
-            all_tags = list(set(
-                t.strip() for p in posts
-                for t in p.get("tag_string", "").split() if t.strip()
-            ))
-            cat_map = await asyncio.to_thread(get_tag_categories_batch, all_tags)
+                try:
+                    p = _seed_post_cache(p, overwrite=True)
+                except ValueError:
+                    p = await asyncio.to_thread(_get_post_cached, p.get("id"))
+                    if p is None:
+                        raise RuntimeError("Danbooru search returned incomplete post metadata")
+                tags_for_post, official_categories = _post_tag_data(p)
+                missing_categories.update(t for t in tags_for_post if t not in official_categories)
+                validated.append(p)
+            posts = validated
+            cat_map = await asyncio.to_thread(get_tag_categories_batch, list(missing_categories)) if missing_categories else {}
 
             simplified = []
             for p in posts:
                 is_video = p.get("file_ext", "") in ("mp4", "webm", "gif") or "ugoira" in p.get("tag_string", "")
-                tag_list = [t.strip() for t in p.get("tag_string", "").split() if t.strip()]
-                groups = classify_tags(tag_list, cat_map)
+                groups, _ = _classify_post_tags(p, cat_map)
+                tag_list = groups["all"]
                 # 翻译
                 _translations = {}
                 for t in tag_list:
@@ -1242,12 +1249,12 @@ def register_routes():
         try:
             post_id = _norm_pid(request.match_info.get("post_id"))
             print(f"[DanbooruAnima] 投稿詳細を取得: post_id={post_id}")
-            post = _get_post_cached(post_id)
+            post = await asyncio.to_thread(_get_post_cached, post_id)
             if not post:
-                return web.json_response({"success": False, "error": "帖子不存在"}, status=404)
+                return web.json_response({"success": False, "error": "Complete post metadata unavailable"}, status=502)
 
-            tag_string = post.get("tag_string", "")
-            tags = [t.strip() for t in tag_string.split() if t.strip()]
+            groups, category_map = await asyncio.to_thread(_classify_post_tags, post)
+            tags = groups["all"]
             print(f"[DanbooruAnima] 投稿 {post_id}: タグ {len(tags)} 件")
 
             # 中文翻译
@@ -1258,29 +1265,6 @@ def register_routes():
                     cn = _EN_TO_CN.get(t)
                     if cn:
                         translations[t] = cn
-
-            # 检查分类缓存（带 per-post 锁，避免重复计算）
-            category_map = {}
-            while True:
-                with _classified_cache_lock:
-                    cached_groups = _classified_cache.get(post_id)
-                if cached_groups:
-                    groups = cached_groups
-                    break
-                with _classifying_posts_lock:
-                    if post_id not in _classifying_posts:
-                        _classifying_posts.add(post_id)
-                        break
-                await asyncio.sleep(0.05)
-            if not cached_groups:
-                try:
-                    category_map = await asyncio.to_thread(get_tag_categories_batch, tags)
-                    groups = classify_tags(tags, category_map)
-                    with _classified_cache_lock:
-                        _classified_cache[post_id] = groups
-                finally:
-                    with _classifying_posts_lock:
-                        _classifying_posts.discard(post_id)
 
             return web.json_response({
                 "success": True,
@@ -2252,7 +2236,7 @@ _PORT_GEN = "常规标签"
 _PORT_UNCLASSIFIED = "未分类标签"
 
 # 融合模式子分类需要的函数
-from .tag_classifier import classify_general, _load_tag_groups
+from .tag_classifier import classify_general, _load_tag_groups, default_mappings_revision
 
 # The source metadata remains intact. These exclusions apply only to node output.
 # Keep a fallback for dictionary entries not detectable by the lexical rule.
@@ -2299,6 +2283,7 @@ class DanbooruBrowser:
             "optional": {
                 "_tag_fusion": ("STRING", {"default": "{}", "multiline": True}),
             },
+            "hidden": {"execution_list": "EXECUTION_LIST"},
         }
 
     RETURN_TYPES = ("IMAGE", "STRING", "STRING", "STRING", "STRING", "STRING", "STRING", "STRING", "STRING")
@@ -2310,13 +2295,18 @@ class DanbooruBrowser:
 
     @classmethod
     def IS_CHANGED(cls, selection_data="{}", node_settings="{}", **kwargs):
+        # Integrated Queue jobs have distinct history events even if selections
+        # are unchanged. Fingerprint only potentially upstream browser nodes;
+        # ComfyUI still decides whether to evaluate each lazy branch.
+        from .modal_history import integrated_fingerprint
+        fingerprint = integrated_fingerprint()
         fusion = (kwargs or {}).get("_tag_fusion", "") or ""
         blacklist = ""
         try:
             blacklist = (load_settings().get("blacklist_tags", "") or "").strip()
         except Exception:
             pass
-        return f"{selection_data}|{node_settings}|{fusion}|{blacklist}"
+        return f"{selection_data}|{node_settings}|{fusion}|{blacklist}|{fingerprint}|{default_mappings_revision()}"
 
     @staticmethod
     def _filter_groups(groups, blacklist_set):
@@ -2325,10 +2315,19 @@ class DanbooruBrowser:
             normalized = tag.strip().lower().replace(" ", "_")
             return (normalized not in blacklist_set
                     and not _CENSORSHIP_WORDS.intersection(normalized.split("_")))
-        return {k: [t for t in v if keep(t)] for k, v in groups.items()}
+        filtered = {k: [t for t in v if keep(t)] for k, v in groups.items()}
+        if "all" in groups:
+            before, after = len(groups["all"]), len(filtered["all"])
+            print(f"[DanbooruAnima] tag integrity: source={before}, output={after}, excluded={before-after}", flush=True)
+        return filtered
 
     prepare_history = staticmethod(history.prepare_prompt)
     record_history = staticmethod(history.record)
+
+    @staticmethod
+    def modal_history_for(node_id):
+        from .modal_history import history_for
+        return history_for(node_id)
 
     def _get_post_tags(self, post_id, blacklist_set, original_resolution=False, skip_image=False, post_hint=None, archived=None):
         """获取单张 post 的图片 tensor + 分类标签组"""
@@ -2336,39 +2335,13 @@ class DanbooruBrowser:
         if archived is not None:
             image, groups = history.archived_result(post_id, archived, skip_image)
             return (self._placeholder_image() if skip_image else image), self._filter_groups(groups, blacklist_set)
-        if isinstance(post_hint, dict):
-            mapped = _post_from_selection(post_hint, post_id)
-            if mapped:
-                _seed_post_cache(mapped)
-            else:
-                _seed_post_cache(post_hint)
-        ck = (post_id, original_resolution)
-
-        # 先查结果缓存：如果之前跑过（无论是否跳过图片），直接复用 tags
-        with _result_cache_lock:
-            cached = _result_cache.get(ck)
-        if cached:
-            img = self._placeholder_image() if skip_image else (
-                cached["image"] if cached["image"] is not None else self._placeholder_image())
-            groups = self._filter_groups({
-                "all": cached["all"].split(", ") if cached["all"] else [],
-                "quality_meta": cached["quality_meta"].split(", ") if cached["quality_meta"] else [],
-                "count": cached["count"].split(", ") if cached["count"] else [],
-                "character": cached["character"].split(", ") if cached["character"] else [],
-                "series": cached["series"].split(", ") if cached["series"] else [],
-                "artist": cached["artist"].split(", ") if cached["artist"] else [],
-                "general": cached["general"].split(", ") if cached["general"] else [],
-            }, blacklist_set)
-            return img, groups
-
-        # 缓存未命中 → 需要取 post 元数据（优先用搜索/选择已有数据，避免再打 JSON）
+        # A saved selection can contain stale or partial tags. Use it only
+        # for its ID; independent image cache entries never provide tag data.
         post = _get_post_cached(post_id)
         if not post:
-            return self._placeholder_image(), None
-        tag_string = post.get("tag_string", "")
-        tags = [t.strip() for t in tag_string.split() if t.strip()]
-        category_map = get_tag_categories_batch(tags)
-        groups = self._filter_groups(classify_tags(tags, category_map), blacklist_set)
+            raise RuntimeError("Complete Danbooru post metadata unavailable")
+        groups, _ = _classify_post_tags(post)
+        groups = self._filter_groups(groups, blacklist_set)
 
         if skip_image:
             return self._placeholder_image(), groups
@@ -2383,7 +2356,7 @@ class DanbooruBrowser:
 
     def browse(self, selection_data="{}", exclude_tags="", node_settings="{}", **kwargs):
         """浏览器的核心方法——支持单选(post_id)、多选(selections)、分序号融合(_tag_fusion)"""
-        print(f"[DanbooruAnima] 画像・タグ出力を実行, selection_data='{selection_data[:120]}'")
+        print("[DanbooruAnima] 画像・タグ出力を実行")
         blacklist_set = _get_blacklist_set()
 
         try:
@@ -2403,7 +2376,9 @@ class DanbooruBrowser:
             try:
                 pids, _ = history.prepare_prompt({"local": {"class_type": "DanbooruBrowser", "inputs": local_inputs}})
                 archive = json.loads(local_inputs["selection_data"]).get("_archive") or {}
-                history.record(pids, "local:" + uuid.uuid4().hex)
+                from .modal_history import defer_for_integrated
+                if defer_for_integrated(kwargs.get("execution_list"), pids):
+                    history.record(pids, "local:" + uuid.uuid4().hex)
             except Exception as exc:
                 print(f"[Danbooru history] Local archive failed: {exc}")
 

@@ -1,6 +1,7 @@
 """Verify SPC default classification against the unchanged upstream dictionary."""
 import importlib.util
 import json
+import os
 import sys
 import types
 import unittest
@@ -21,6 +22,11 @@ spec.loader.exec_module(classifier)
 
 
 class DefaultMappingsTests(unittest.TestCase):
+    def setUp(self):
+        local_only = patch.dict(os.environ, {"ANIMA_DEFAULT_TAG_MAPPINGS_SYNC": "0"})
+        local_only.start()
+        self.addCleanup(local_only.stop)
+
     def test_default_mappings_are_applied(self):
         mappings = json.loads((ROOT / "py/default_tag_mappings.json").read_text(encoding="utf-8"))
         with patch.object(classifier, "_load_user_mappings", return_value={}), patch.object(classifier, "_load_pattern_rules", return_value={}):
@@ -65,7 +71,8 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
 
         source = ROOT / "py/danbooru_browser.py"
         parsed = ast.parse(source.read_text(encoding="utf-8"))
-        wanted = {"_get_blacklist_set", "_norm_pid", "_post_from_selection"}
+        wanted = {"_get_blacklist_set", "_norm_pid", "_post_from_selection",
+                  "_post_tag_data", "_classify_post_tags", "_seed_post_cache", "_get_post_cached"}
         items = []
         for node in parsed.body:
             if isinstance(node, ast.FunctionDef) and node.name in wanted:
@@ -99,8 +106,10 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
             "_load_tag_groups": classifier._load_tag_groups,
             "_result_cache": self.cache,
             "_result_cache_lock": threading.Lock(),
-            "_seed_post_cache": lambda *a, **k: None,
-            "_get_post_cached": lambda pid: {"tag_string": " ".join(self.groups["all"])},
+            "time": __import__("time"),
+            "_post_cache": {},
+            "_post_cache_lock": threading.Lock(),
+            "get_post_detail": lambda pid: {"id": pid, "tag_string": " ".join(self.groups["all"])},
             "get_tag_categories_batch": lambda tags: {},
             "classify_tags": lambda tags, categories: self.groups,
             "classify_general": lambda tags: (
@@ -160,6 +169,22 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
                     with self.subTest(cached=cached, image_connected=image_connected, selection=selection, kwargs=kwargs):
                         payload = json.dumps({**selection, "image_connected": image_connected})
                         self.assert_clean_output(self.browser.browse(selection_data=payload, **kwargs))
+
+    def test_post_tag_union_and_official_categories(self):
+        read = self.namespace["_post_tag_data"]
+        tags, cats = read({"tag_string": "flower", "tag_string_general": "flower ribbon",
+                           "tag_count": 2, "tag_count_general": 2})
+        self.assertEqual(tags, ["flower", "ribbon"])
+        self.assertEqual(cats, {"flower": 0, "ribbon": 0})
+        with self.assertRaises(ValueError):
+            read({"tag_string": "flower", "tag_count": 2})
+
+    def test_partial_selection_cannot_seed_authoritative_cache(self):
+        self.cache[(1, False)] = {"all": "flower", "image": self.image}
+        output = self.browser.browse(selection_data=json.dumps({
+            "post_id": 1, "tags": "flower", "image_connected": False}))
+        self.assert_clean_output(output)
+        self.assertIn("star", output[1])
 
     def test_raw_source_metadata_is_not_mutated(self):
         before = {key: list(value) for key, value in self.groups.items()}

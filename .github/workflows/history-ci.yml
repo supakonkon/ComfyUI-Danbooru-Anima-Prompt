@@ -1,0 +1,34 @@
+name: Integrated history CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: history-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU-only archive dependency
+        run: pip install Pillow
+      - name: Compile Python source
+        run: python -m compileall -q py tests
+      - name: Archive and integrated history regression (offline)
+        run: |
+          bash .github/ci-offline.sh python tests/test_danbooru_history.py
+          bash .github/ci-offline.sh python tests/test_modal_history.py
+          bash .github/ci-offline.sh python tests/test_reference_switches.py
+          bash .github/ci-offline.sh python tests/test_default_mapping_sync.py
+
+      - name: Preset list UI contract (offline)
+        run: node --test tests/test_preset_lists.cjs

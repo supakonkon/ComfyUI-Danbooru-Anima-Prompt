@@ -239,37 +239,81 @@ app.registerExtension({
     }
 });
 
-// Reference-set titles are presentation only. Keep the backend choice values,
-// socket names, node IDs and graph layout unchanged.
+// Like native Autogrow, append one empty socket when the last numbered
+// input becomes connected. Keep the existing V1 socket names stable: a
+// preset choice addresses that name, so moving/renumbering links is unsafe.
 const PRESET_LABELS = {
     AnimaCharaPresetSwitch: {
-        source: "AnimaCharaPreset",
-        defaultTitle: "Chara Reference Set",
-        choices: CHARS,
-        slots: [null, "Chara1", "Chara2", "Chara3", "Chara4", "Chara5"],
+        source: "AnimaCharaPreset", defaultTitle: "Chara Reference Set",
+        special: ["Wild"], prefix: "Chara", labelPrefix: "Chara ", type: "ANIMA_CHARA_REF",
     },
     AnimaStylePresetSwitch: {
-        source: "AnimaStylePreset",
-        defaultTitle: "Style Reference Set",
-        choices: STYLES,
-        slots: [null, null, "Artist1", "Artist2", "Artist3", "Artist4", "Artist5"],
+        source: "AnimaStylePreset", defaultTitle: "Style Reference Set",
+        special: STYLES.slice(0, 2), prefix: "Artist", labelPrefix: "絵師", type: "ANIMA_STYLE_REF",
     },
 };
 
-function presetLabels(node, spec) {
-    const raw = spec.choices.map((choice, i) => {
-        const slot = spec.slots[i];
+function presetNumber(name, spec) {
+    const match = new RegExp("^" + spec.prefix + "([1-9][0-9]*)$").exec(name || "");
+    return match ? Number(match[1]) : 0;
+}
+function visibleEntries(node, spec) {
+    const numbered = (node.inputs || []).map(input => ({ slot: input.name, n: presetNumber(input.name, spec) }))
+        .filter(e => Number.isSafeInteger(e.n) && e.n > 0).sort((a, b) => a.n - b.n);
+    return [...spec.special.map(choice => ({ choice, slot: null })),
+        ...numbered.map(({slot, n}) => ({ choice: spec.labelPrefix + n, slot }))];
+}
+function ensureSparePreset(node, spec) {
+    // Workflow inputs, not the node definition or a stored counter, are the
+    // authority. Never cut back an existing node to an initial slot count.
+    const entries = visibleEntries(node, spec).filter(e => e.slot);
+    const last = entries.at(-1);
+    if (last && node.inputs.find(input => input.name === last.slot)?.link == null) return;
+    const n = last ? presetNumber(last.slot, spec) + 1 : 1;
+    node.addInput(spec.prefix + n, spec.type);
+    node.setDirtyCanvas?.(true, true);
+}
+// Restore/migrate after graph links and widget values have been restored.
+// Keep actual connected slots and the selected slot by their existing names,
+// and exactly one spare after the highest retained number. In particular,
+// do not preserve a legacy bank of 64 empty sockets or use a starting count.
+function reconcilePresetInputs(node, spec) {
+    const selected = widget(node, "choice")?.value;
+    const numbered = (node.inputs || []).filter(input => presetNumber(input.name, spec));
+    const retained = numbered.filter(input => input.link != null ||
+        selected === spec.labelPrefix + presetNumber(input.name, spec));
+    const spare = Math.max(0, ...retained.map(input => presetNumber(input.name, spec))) + 1;
+    const spareName = spec.prefix + spare;
+    let removed = false;
+    // Native removeInput keeps other connections and their target slots
+    // aligned. Iterate backwards and never remove a linked or selected input.
+    for (let i = node.inputs.length - 1; i >= 0; i--) {
+        const input = node.inputs[i];
+        const n = presetNumber(input.name, spec);
+        if (!n || input.link != null || input.name === spareName ||
+            selected === spec.labelPrefix + n) continue;
+        node.removeInput(i);
+        if (!node.inputs.includes(input)) removed = true;
+    }
+    if (!node.inputs.some(input => input.name === spareName))
+        node.addInput(spareName, spec.type);
+    if (removed && node.size && typeof node.computeSize === "function") {
+        // Same height refit as native Autogrow; keep width and position.
+        node.size = [node.size[0], node.computeSize([...node.size])[1]];
+    }
+    node.setDirtyCanvas?.(true, true);
+}
+function presetLabels(node, spec, entries) {
+    const raw = entries.map(({choice, slot}) => {
         if (!slot || !node.graph) return choice;
         const source = inputNode(node, slot);
         if (source?.type !== spec.source) return choice;
         const title = String(source.title || "").trim();
         return title && title !== spec.defaultTitle ? title : choice;
     });
-    // Different IDs may deliberately have the same title. Disambiguate only
-    // collisions in the menu, without changing either stored choice.
     return raw.map((label, i) =>
-        raw.indexOf(label) !== raw.lastIndexOf(label) && spec.slots[i]
-            ? label + " [" + spec.choices[i] + "]"
+        raw.indexOf(label) !== raw.lastIndexOf(label) && entries[i].slot
+            ? label + " [" + entries[i].choice + "]"
             : label
     );
 }
@@ -278,29 +322,40 @@ function presetLabels(node, spec) {
 // classic canvas. Do not depend on the legacy canvas drawing callback.
 const installedPresetLabels = new WeakMap();
 const observedPresetGraphs = new WeakSet();
-const presetSpec = node => PRESET_LABELS[node?.comfyClass || node?.type];
+const presetSpec = node => PRESET_LABELS[node?.comfyClass || node?.type || node?.constructor?.comfyClass];
 
 function installPresetLabels(node, spec) {
     if (installedPresetLabels.has(node)) return installedPresetLabels.get(node);
+    let labelsByChoice = new Map();
     let previousLabels = null;
+    let previousChoices = null;
+    const currentChoices = () => visibleEntries(node, spec).map(e => e.choice);
     const refresh = () => {
         const choice = widget(node, "choice");
         if (!choice?.options) return;
-        const labels = presetLabels(node, spec);
-        const changed = !previousLabels || labels.some((label, i) => label !== previousLabels[i]);
-        if (changed || typeof choice.options.getOptionLabel !== "function") {
-            // Assign a new callback when titles change so Vue's computed
-            // options also invalidate, without changing the canonical values.
-            choice.options.getOptionLabel = value => {
-                const i = spec.choices.indexOf(value);
-                return i < 0 ? String(value ?? "") : labels[i];
-            };
+        const entries = visibleEntries(node, spec);
+        const values = entries.map(e => e.choice);
+        const labels = presetLabels(node, spec, entries);
+        const changed = !previousLabels || labels.length !== previousLabels.length ||
+            labels.some((label, i) => label !== previousLabels[i]) ||
+            !previousChoices || values.length !== previousChoices.length ||
+            values.some((value, i) => value !== previousChoices[i]);
+        labelsByChoice = new Map(entries.map((e, i) => [e.choice, labels[i]]));
+        // A copied provider on a promoted subgraph widget still sees live
+        // inputs. Replace the provider when the list changes so the Vue combo
+        // also invalidates its cached options. The frontend's node-def refresh
+        // can replace it with the server's initial static array; restore it.
+        const optionsReset = typeof choice.options.values !== "function";
+        if (changed || optionsReset || typeof choice.options.getOptionLabel !== "function") {
+            choice.options.values = () => currentChoices();
+            choice.options.getOptionLabel = value => labelsByChoice.get(value) ?? String(value ?? "");
             previousLabels = labels;
+            previousChoices = values;
         }
-        let dirty = changed;
-        for (let i = 0; i < spec.slots.length; i++) {
-            if (!spec.slots[i]) continue;
-            const input = node.inputs?.find(p => p.name === spec.slots[i]);
+        let dirty = changed || optionsReset;
+        for (let i = 0; i < entries.length; i++) {
+            if (!entries[i].slot) continue;
+            const input = node.inputs?.find(p => p.name === entries[i].slot);
             if (input && input.label !== labels[i]) {
                 input.label = labels[i];
                 dirty = true;
@@ -309,38 +364,76 @@ function installPresetLabels(node, spec) {
         if (dirty) node.setDirtyCanvas?.(true, true);
     };
     installedPresetLabels.set(node, refresh);
+
     const added = node.onAdded;
     node.onAdded = function (...args) {
         const result = added?.apply(this, args);
         observePresetGraph(this.graph);
-        if (!app.configuringGraph) refresh();
+        if (!app.configuringGraph) {
+            ensureSparePreset(this, spec);
+            refresh();
+        }
         return result;
     };
     const connected = node.onConnectionsChange;
-    node.onConnectionsChange = function (...args) {
-        const result = connected?.apply(this, args);
-        if (!app.configuringGraph) refresh();
+    node.onConnectionsChange = function (type, slot, isConnected, ...args) {
+        const result = connected?.apply(this, [type, slot, isConnected, ...args]);
+        if (!app.configuringGraph && type === 1) { // LiteGraph.INPUT
+            // A real connection to the last numbered input adds exactly one.
+            // An output event or an intermediate input does not grow the list.
+            if (presetNumber(this.inputs?.[slot]?.name, spec)) {
+                if (isConnected) {
+                    ensureSparePreset(this, spec);
+                } else {
+                    // Native Autogrow also defers compaction until after the
+                    // disconnect event, when a dragged connection can settle.
+                    requestAnimationFrame(() => {
+                        if (!this.graph || app.configuringGraph) return;
+                        reconcilePresetInputs(this, spec);
+                        refresh();
+                    });
+                }
+            }
+            refresh();
+        }
         return result;
     };
-    const configured = node.onGraphConfigured;
-    node.onGraphConfigured = function (...args) {
+    const configured = node.onConfigure;
+    node.onConfigure = function (...args) {
         const result = configured?.apply(this, args);
+        // Inputs and saved choice were restored by LiteGraph. Rebuild only
+        // the combo options, never assign to its value or rewrite the links.
+        refresh();
+        return result;
+    };
+    const afterConfigured = node.onAfterGraphConfigured;
+    node.onAfterGraphConfigured = function (...args) {
+        const result = afterConfigured?.apply(this, args);
         observePresetGraph(this.graph);
+        reconcilePresetInputs(this, spec);
         refresh();
         return result;
     };
     observePresetGraph(node.graph);
-    if (!app.configuringGraph) refresh();
+    if (!app.configuringGraph) {
+        ensureSparePreset(node, spec);
+        refresh();
+    }
     return refresh;
 }
 
-function refreshPresetGraph(graph) {
+function refreshPresetGraph(graph, reconcile = false) {
     if (!graph) return;
     observePresetGraph(graph);
     for (const node of graph.nodes || graph._nodes || []) {
         const spec = presetSpec(node);
-        if (spec) installPresetLabels(node, spec)();
-        if (node.subgraph) refreshPresetGraph(node.subgraph);
+        if (spec) {
+            const refresh = installPresetLabels(node, spec);
+            if (reconcile) reconcilePresetInputs(node, spec);
+            else ensureSparePreset(node, spec);
+            refresh();
+        }
+        if (node.subgraph) refreshPresetGraph(node.subgraph, reconcile);
     }
 }
 
@@ -364,9 +457,14 @@ app.registerExtension({
         if (spec) installPresetLabels(node, spec);
     },
     afterConfigureGraph(_missing, _app, context) {
-        refreshPresetGraph(context?.graph || app.rootGraph || app.graph);
+        refreshPresetGraph(context?.graph || app.rootGraph || app.graph, true);
     },
     afterLoadGraph() {
+        refreshPresetGraph(app.rootGraph || app.graph, true);
+    },
+    refreshComboInNodes() {
+        // Called after ComfyUI replaces combo options from object_info and
+        // before it copies options to promoted subgraph widgets.
         refreshPresetGraph(app.rootGraph || app.graph);
     },
 });
