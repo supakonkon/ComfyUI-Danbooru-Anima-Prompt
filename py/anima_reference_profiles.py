@@ -7,22 +7,10 @@ STYLES = ("指定なし", "Danbooru Direct", "絵師1", "絵師2", "絵師3", "�
 
 
 def main_count(prompt):
-    # Explicit count tags take precedence over generic crowd descriptions.
-    # SnapRef routes at most two reference subjects, not every person in frame.
-    text = str(prompt or "").lower().replace("_", " ")
-    counts = {"girl": 0, "boy": 0, "other": 0}
-    for n, kind in re.findall(r"(?<!\w)(\d+)\s*(girls?|boys?|others?)(?!\w)", text):
-        kind = kind.rstrip("s")
-        counts[kind] = max(counts[kind], int(n))
-    multiple = set(re.findall(r"\bmultiple\s+(girls|boys|others)\b", text))
-    if counts["girl"]:
-        return min(2, counts["girl"])
-    if "girls" in multiple:
-        return 2
-    n = counts["boy"] + counts["other"]
-    if n:
-        return min(2, n)
-    return 2 if multiple else 1
+    # A/B routing is opt-in via the explicit 2girls count tag only.
+    # Other counts and generic crowd tags use both references of Chara A.
+    text = str(prompt or "").lower()
+    return 2 if re.search(r"(?<![\w-])2(?:[ _]*)girls(?![\w-])", text) else 1
 
 
 def profile(raw, choice, allowed):

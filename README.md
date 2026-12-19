@@ -32,7 +32,7 @@ Animaなどのアニメ画像モデル向けに、Booruのタグから構図や�
 
 ## 参照プリセット
 
-Chara／Style Preset Switchは新規ノードでは番号付き入力1枠から開始します。最後の番号付き入力を接続すると次の空き入力が1枠自動追加されます（追加ボタン・固定枠数なし）。保存済みWorkflowでは接続済み・選択中の入力名と接続・選択値を維持し、不要な未接続枠を整理して、保持した最大番号の後ろに空き入力を1つ残します（旧64枠の増殖も復旧対象）。初期枠数への切り戻しや接続の再番号付けは行いません。接続したReference Setのタイトルが選択肢に反映され、Node定義の再読込後も選択肢は実際の入力に従います。既存のWild／Danbooru Direct／指定なし、人数判定、Style2、選択中の参照のみを評価するLazy動作は維持します。
+Chara／Style Preset Switchは新規ノードでは番号付き入力1枠から開始します。最後の番号付き入力を接続すると次の空き入力が1枠自動追加されます（追加ボタン・固定枠数なし）。保存済みWorkflowでは接続済み・選択中の入力名と接続・選択値を維持し、不要な未接続枠を整理して、保持した最大番号の後ろに空き入力を1つ残します（旧64枠の増殖も復旧対象）。初期枠数への切り戻しや接続の再番号付けは行いません。接続したReference Setのタイトルが選択肢に反映され、Node定義の再読込後も選択肢は実際の入力に従います。既存のWild／Danbooru Direct／指定なし、Style2、選択中の参照のみを評価するLazy動作は維持します。Chara SnapRefsのA/B切替は明示的な2girls（2 girls／2_girls）タグのみで行い、ほかの人数タグではAの2枚を使います。
 
 ## 導入
 
@@ -70,3 +70,5 @@ ComfyUIを日本語に設定すると、操作画面・設定・説明を日本�
 ### Default tag mapping data sync
 
 The canonical `py/default_tag_mappings.json` on the fork's `main` branch is checked on demand, at most once per minute, with conditional HTTP requests. Changes apply when tags are next classified, independently of code updates or Modal deployment. The last valid remote dictionary remains active on a fetch/schema failure; the installed file is the fallback after a fresh start. No tracked file is overwritten. Set `ANIMA_DEFAULT_TAG_MAPPINGS_SYNC=0` to use the installed local dictionary only. GitHub edits still require a commit.
+
+The running ComfyUI's `/danbooru_anima/default_mapping_status` reports the effective source, GitHub blob SHA, entry count, sync errors, and the number of dictionary entries overridden by local mappings/patterns. The source may be the last valid remote dictionary while a refresh has failed.

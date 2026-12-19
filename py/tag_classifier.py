@@ -168,6 +168,8 @@ _DEFAULT_MAPPING_REMOTE = None
 _DEFAULT_MAPPING_ETAG = None
 _DEFAULT_MAPPING_NEXT_CHECK = 0.0
 _DEFAULT_MAPPING_WARNED = False
+_DEFAULT_MAPPING_ERROR = None
+_DEFAULT_MAPPING_BLOB = None
 _DEFAULT_MAPPING_LIMIT = 1024 * 1024
 
 
@@ -185,6 +187,7 @@ def _load_default_mappings():
     """
     global _DEFAULT_MAPPING_REMOTE, _DEFAULT_MAPPING_ETAG
     global _DEFAULT_MAPPING_NEXT_CHECK, _DEFAULT_MAPPING_WARNED
+    global _DEFAULT_MAPPING_ERROR, _DEFAULT_MAPPING_BLOB
     if os.environ.get("ANIMA_DEFAULT_TAG_MAPPINGS_SYNC", "1") == "0":
         return _load_local_default_mappings()
     with _DEFAULT_MAPPING_LOCK:
@@ -205,20 +208,26 @@ def _load_default_mappings():
                             not isinstance(v, str) or v not in ALL_SUB_KEYS
                             for k, v in mapping.items()):
                         raise ValueError("Invalid default tag mapping schema")
-                    if mapping != _DEFAULT_MAPPING_REMOTE:
-                        print("[DanbooruAnima] Default tag mappings synced from GitHub main", flush=True)
+                    blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
+                    if blob != _DEFAULT_MAPPING_BLOB:
+                        print(f"[DanbooruAnima] Default tag mappings synced from GitHub main: {len(mapping)} entries, blob={blob}", flush=True)
                     _DEFAULT_MAPPING_REMOTE = mapping
+                    _DEFAULT_MAPPING_BLOB = blob
                     _DEFAULT_MAPPING_ETAG = response.headers.get("ETag")
                     _DEFAULT_MAPPING_WARNED = False
+                    _DEFAULT_MAPPING_ERROR = None
             except HTTPError as exc:
                 exc.close()
                 if exc.code != 304 or _DEFAULT_MAPPING_REMOTE is None:
+                    _DEFAULT_MAPPING_ERROR = f"HTTP {exc.code}"
                     if not _DEFAULT_MAPPING_WARNED:
                         print("[DanbooruAnima] Default mapping sync deferred:", exc.code, flush=True)
                     _DEFAULT_MAPPING_WARNED = True
                 else:
                     _DEFAULT_MAPPING_WARNED = False
+                    _DEFAULT_MAPPING_ERROR = None
             except Exception as exc:
+                _DEFAULT_MAPPING_ERROR = type(exc).__name__
                 if not _DEFAULT_MAPPING_WARNED:
                     print("[DanbooruAnima] Default mapping sync deferred:", type(exc).__name__, flush=True)
                 _DEFAULT_MAPPING_WARNED = True
@@ -227,9 +236,35 @@ def _load_default_mappings():
     return _load_local_default_mappings()
 
 
-def default_mappings_revision():
-    effective = json.dumps(_load_default_mappings(), sort_keys=True, separators=(",", ":"))
+def _mapping_revision(mapping):
+    effective = json.dumps(mapping, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(effective.encode("utf-8")).hexdigest()
+
+
+def default_mappings_revision():
+    return _mapping_revision(_load_default_mappings())
+
+
+def default_mappings_status():
+    """Read the live effective dictionary, not the checkout's bundled fallback."""
+    mapping = _load_default_mappings()
+    enabled = os.environ.get("ANIMA_DEFAULT_TAG_MAPPINGS_SYNC", "1") != "0"
+    with _DEFAULT_MAPPING_LOCK:
+        remote = enabled and _DEFAULT_MAPPING_REMOTE is not None
+        if remote:
+            mapping = dict(_DEFAULT_MAPPING_REMOTE)
+        source = "github_main" if remote else "local"
+        error = _DEFAULT_MAPPING_ERROR if enabled else None
+        blob = _DEFAULT_MAPPING_BLOB if remote else None
+    user_map = _load_user_mappings()
+    patterns = _load_pattern_rules()
+    direct = sum(tag in user_map for tag in mapping)
+    patterned = sum(tag not in user_map and any(
+        keyword in tag.lower() and cat in ALL_SUB_KEYS for keyword, cat in patterns.items())
+        for tag in mapping)
+    return {"source": source, "sync_enabled": enabled, "sync_error": error,
+            "github_blob": blob, "entries": len(mapping), "revision": _mapping_revision(mapping),
+            "user_overrides": direct, "pattern_overrides": patterned}
 
 
 def classify_general(tags):

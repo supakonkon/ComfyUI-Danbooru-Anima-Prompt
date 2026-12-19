@@ -1016,6 +1016,11 @@ def register_routes():
     """注册所有 API 路由"""
     history.register_routes(PromptServer.instance.routes)
 
+    @PromptServer.instance.routes.get("/danbooru_anima/default_mapping_status")
+    async def mapping_status(request):
+        from .tag_classifier import default_mappings_status
+        return web.json_response(await asyncio.to_thread(default_mappings_status))
+
     @PromptServer.instance.routes.get("/danbooru_anima/cf_status")
     async def cf_status(request):
         try:

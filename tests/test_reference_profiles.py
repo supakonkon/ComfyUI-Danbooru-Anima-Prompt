@@ -22,13 +22,16 @@ class ReferenceTests(unittest.TestCase):
             ("1girl 1boy", 1),
             ("2girls, 1boy", 2),
             ("2girls", 2),
-            ("2boys", 2),
+            ("2boys", 1),
+            ("2 girls", 2),
+            ("2_girls", 2),
+            ("3girls", 1),
+            ("multiple girls", 1),
+            ("12girls", 1),
+            ("2girls_only", 1),
             ("", 1),
         ):
             self.assertEqual(r.main_count(prompt), count)
-        for prompt in ("3girls", "multiple girls"):
-            with self.assertRaises(ValueError):
-                r.main_count(prompt)
 
     def test_chara(self):
         node = r.AnimaCharaSnapRefs()

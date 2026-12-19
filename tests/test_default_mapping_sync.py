@@ -35,6 +35,11 @@ class MappingSyncTest(unittest.TestCase):
             self.assertEqual(classifier._load_default_mappings(), {"shirt": "pose"})
             first = classifier.default_mappings_revision()
             self.assertEqual(fetch.call_count, 1)
+            status = classifier.default_mappings_status()
+            self.assertEqual(status["source"], "github_main")
+            self.assertEqual(status["entries"], 1)
+            self.assertEqual(status["revision"], first)
+            self.assertIsNone(status["sync_error"])
             clock.monotonic.return_value = 71
             fetch.side_effect = HTTPError(classifier._DEFAULT_MAPPING_URL, 304, "unchanged", {}, None)
             self.assertEqual(classifier.default_mappings_revision(), first)
@@ -43,6 +48,10 @@ class MappingSyncTest(unittest.TestCase):
             fetch.side_effect = None
             fetch.return_value = Response(b'{"shirt":"invalid"}')
             self.assertEqual(classifier.default_mappings_revision(), first)
+            status = classifier.default_mappings_status()
+            self.assertEqual(status["source"], "github_main")
+            self.assertEqual(status["sync_error"], "ValueError")
+            self.assertEqual(status["revision"], first)
             clock.monotonic.return_value = 193
             fetch.return_value = Response(b'{"shirt":"clothing"}')
             self.assertNotEqual(classifier.default_mappings_revision(), first)
