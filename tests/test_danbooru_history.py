@@ -185,6 +185,29 @@ class ArchiveTests(unittest.TestCase):
         self.assertIn("long_hair", tags("hair"))
         self.assertIn("hairband", tags("hair"))
 
+    def test_search_exact_expression_aliases_and_typo_without_embeddings(self):
+        from archive_test_pkg.history_tag_search import lexical_hits
+        names = ["embarrassed", "embarrassed_smile", "blush", "from_above", "from_below", "smile"]
+        labels = {"embarrassed": "恥じらい", "blush": "頬染め"}
+        tags = lambda q: [r["tag"] for r in lexical_hits(q, names, labels)]
+        self.assertEqual(tags("embarrassed")[0], "embarrassed")
+        self.assertEqual(tags("embarassed")[0], "embarrassed")
+        self.assertEqual(tags("embarrassment")[0], "embarrassed")
+        self.assertEqual(tags("照れ顔")[0], "embarrassed")
+        self.assertEqual(tags("high angle")[0], "from_above")
+        self.assertEqual(tags("from below")[0], "from_below")
+        self.assertEqual(tags("頬染め")[0], "blush")
+        self.assertNotIn("from_below", tags("high angle"))
+
+    def test_history_search_refreshes_when_csv_arrives(self):
+        from archive_test_pkg import history_tag_search as search, tag_db
+        first, second = None, {"fresh_dictionary_tag": 0}
+        with patch.object(search, "_cached_db", object()), patch.object(search, "_cached_index", None), \
+                patch.object(search, "japanese_labels", return_value={}), \
+                patch.object(tag_db, "load_db", side_effect=[first, second]):
+            self.assertEqual(search.search("embarrassed")["tags"][0]["tag"], "embarrassed")
+            self.assertEqual(search.search("fresh dictionary tag")["tags"][0]["tag"], "fresh_dictionary_tag")
+
     def test_record_reuse_and_offline(self):
         p = self.prompt()
         pids, files = h.prepare_prompt(p)

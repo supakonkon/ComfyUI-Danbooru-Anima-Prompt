@@ -7,6 +7,11 @@ export const CATEGORIES = ["body_features","clothing","pose","expression","backg
  // Identity is metadata, not part of this composition prompt; fusion slots
  // are a separate execution concern and must not change this editing profile.
 export const DEFAULT_USAGE = ["count","pose","expression","background","other"];
+export const DEFAULT_WD14_THRESHOLD = 0.10;
+// An explicit dictionary search is not a model prediction; a low WD14 score must not hide it.
+export function candidateThreshold(draft, tag, searchHits, threshold){
+    return searchHits.has(tag)||draft.sources.get(tag)?.has("Danbooru") ? 0 : threshold;
+}
 export const IDENTITY_GROUPS = ["series","character","artist"];
 export function identityGroups(draft){
     return IDENTITY_GROUPS.map(key=>draft.activeTags().filter(tag=>draft.categoryFor(tag)===key));
@@ -242,7 +247,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
     installStyle();
     const panel=el("div","db-he-panel");panel.setAttribute("role","dialog");panel.setAttribute("aria-label","画像のタグ編集");panel.tabIndex=-1;
     let draft=null,busy=false,detached=false,menu=null,timer=null,lookupSeq=0,message="",error=false;
-    const enabledCategories=new Set(DEFAULT_USAGE);let searchHits=new Set(),semanticEnabled=false,searchLoading=false;const translations=new Map(), prefs=readPreferences();
+    const enabledCategories=new Set(DEFAULT_USAGE);let searchHits=new Set(),semanticEnabled=false,semanticWarmup=null,searchLoading=false;const translations=new Map(), prefs=readPreferences();
     const btn=(text,fn,primary=false)=>{
         const b=el("button","db-he-btn"+(primary?" primary":""),text);b.type="button";b.onclick=fn;return b;
     };
@@ -278,26 +283,14 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
     input.setAttribute("aria-label","候補タグ検索");
     const manualToggle=btn("手入力・貼り付け",()=>{manualBox.hidden=!manualBox.hidden;manualToggle.setAttribute("aria-expanded",String(!manualBox.hidden));if(!manualBox.hidden)paste.focus();});
     manualToggle.setAttribute("aria-expanded","false");
-    const semantic=btn("意味検索",async()=>{
-        if(!enableSemantic)return;
-        semantic.disabled=true;
-        try{
-            setMessage("意味検索エンジンを準備中…（通常検索は利用可能）");
-            if(await enableSemantic()){
-                semanticEnabled=true;semantic.textContent="意味検索 ON";semantic.title="通常候補に意味検索候補を追加";
-                setMessage("");input.dispatchEvent(new Event("input"));
-            }else setMessage("意味検索は未初期化です。通常検索は利用可能です。");
-        }catch(e){setMessage(e.message||String(e),true);}
-        finally{semantic.disabled=false;}
-    });
     const inputRow=el("div","db-he-inline");inputRow.append(input,manualToggle);
     const manualBox=el("div","db-he-manual");manualBox.hidden=true;
     const paste=el("textarea","db-he-paste");paste.placeholder="タグを入力（複数はカンマ・改行で区切る）";
     const parse=btn("候補に追加",()=>fetchCandidates("paste"));
     manualBox.append(paste,parse);
-    const threshold=el("input");threshold.type="range";threshold.min="0";threshold.max="1";threshold.step=".05";threshold.value="0";
+    const threshold=el("input");threshold.type="range";threshold.min="0";threshold.max="1";threshold.step=".05";threshold.value=String(DEFAULT_WD14_THRESHOLD);
     threshold.setAttribute("aria-label","候補の最小信頼度");
-    const thresholdLabel=el("span","db-he-note","信頼度 0%");
+    const thresholdLabel=el("span","db-he-note","信頼度 10%");
     const controls=el("div","db-he-inline");controls.append(thresholdLabel,threshold);controls.hidden=true;
     const candidates=el("div","db-he-scroll");
     candidatePane.append(rightHead,inputRow,manualBox,controls,rightCount,candidates);
@@ -387,6 +380,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
     };
 
     const thresholdValue=()=>Number(threshold.value);
+    const thresholdFor=tag=>candidateThreshold(draft,tag,searchHits,thresholdValue());
     function setMessage(text="",isError=false){message=text;error=isError;renderStatus();}
     function renderStatus(){
         status.classList.toggle("error",error);status.textContent=message||(draft?.dirty()?"未保存の変更があります。":"変更はまだありません。");
@@ -460,8 +454,8 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         const b=el("button",null);b.type="button";b.append(el("span","db-he-plus",registered?"✓":restore?"↶":"+"));tagLabel(b,tag,{candidate:true});
         if(registered)b.append(el("span","db-he-detail","登録済み"));
         b.title=tooltip(tag,registered?"登録済み":restore?"クリックで復元":"クリックで追加");
-        b.disabled=busy||registered||!draft.canAdd(tag,thresholdValue());
-        b.onclick=()=>{if(!draft.add(tag,thresholdValue())){setMessage("追加タグは最大200件です。",true);return;}setMessage("");render();};
+        b.disabled=busy||registered||!draft.canAdd(tag,thresholdFor(tag));
+        b.onclick=()=>{if(!draft.add(tag,thresholdFor(tag))){setMessage("追加タグは最大200件です。",true);return;}setMessage("");render();};
         chip.append(b);
         if(draft.isUserBlacklisted(tag)){
             const clear=el("button","db-he-remove",draft.blacklistRemove.has(tag)?"↶":"解除");
@@ -512,7 +506,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         const pool=[...draft.rows.keys()].filter(t=>(!draft.active(t)||!!q||draft.isUserBlacklisted(t))&&
             ([...(draft.sources.get(t)||[])].some(s=>s!=="検索")||searchHits.has(t)));
         const valid=pool.filter(t=>!INVALID.has(draft.rows.get(t)?.status)||draft.original.has(t));
-        const available=valid.filter(t=>draft.active(t)||draft.isUserBlacklisted(t)||draft.canAdd(t,thresholdValue()));
+        const available=valid.filter(t=>draft.active(t)||draft.isUserBlacklisted(t)||draft.canAdd(t,thresholdFor(t)));
         const filtered=available.filter(t=>!q||searchHits.has(t)||terms.every(term=>foldSearch(t).includes(term)||foldSearch(translation(t)).includes(term)));
         if(q){
             const rank=new Map([...searchHits].map((t,i)=>[t,i]));
@@ -556,7 +550,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
             if(detached)return;
             draft.merge(data.tags,source==="danbooru"?"Danbooru":source==="wd14"?"WD14":"手入力");
             if(source==="paste"){paste.value="";manualBox.hidden=true;manualToggle.setAttribute("aria-expanded","false");}
-            input.value="";searchHits.clear();++lookupSeq;clearTimeout(timer);
+            input.value="";searchHits.clear();searchLoading=false;++lookupSeq;clearTimeout(timer);
             setMessage(data.tags.length+" 件を候補に取得しました。クリックで登録できます。");
         });
     }
@@ -568,8 +562,17 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         }
         draft.merge(data.rows||[],"検索");
         for(const r of data.rows||[])searchHits.add(normalized(r.tag));
-        if(data.semantic_ready){semanticEnabled=true;semantic.textContent="意味検索 ON";}
+        if(data.semantic_ready)semanticEnabled=true;
         return true;
+    }
+    function ensureSemantic(){
+        if(semanticEnabled)return Promise.resolve(true);
+        if(!semanticWarmup&&enableSemantic){
+            semanticWarmup=Promise.resolve().then(enableSemantic).then(ready=>{
+                semanticEnabled=semanticEnabled||!!ready;return semanticEnabled;
+            }).catch(()=>false);
+        }
+        return semanticWarmup||Promise.resolve(false);
     }
     input.addEventListener("input",()=>{
         clearTimeout(timer);const seq=++lookupSeq,q=input.value.trim();searchHits=new Set();
@@ -582,7 +585,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
                 const data=await lookup(q,false);
                 if(!acceptSearch(data,seq))return;
                 searchLoading=false;if(error&&message.startsWith("候補検索:"))setMessage("");render();
-                if(semanticEnabled){
+                if(q.length>=2&&await ensureSemantic()&&!detached&&seq===lookupSeq){
                     try{
                         const more=await lookup(q,true);
                         if(acceptSearch(more,seq))render();

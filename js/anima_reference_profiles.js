@@ -345,52 +345,105 @@ function presetLabels(node, spec, entries) {
 
 // The existing combo is the sole choice state. The command opens an ordered
 // multi-picker and writes a JSON array back into the same serialized widget.
+// This picker mutates only a draft. The combo remains the only serialized
+// choice value, including when promoted into a subgraph.
 function openStyleChoices(node, spec, previous, apply) {
     const options = visibleEntries(node, spec);
     const labels = presetLabels(node, spec, options);
     const connected = options.map((entry, i) => ({ ...entry, label: labels[i] }))
         .filter(e => e.choice !== STYLES[0] &&
             node.inputs?.some(p => p.name === (e.slot || "Danbooru") && p.link != null));
+    const byName = new Map(connected.map(e => [e.choice, e]));
     const selected = decodeStyleChoices(previous) || (previous !== STYLES[0] ? [previous] : []);
-    const chosen = selected.filter(name => connected.some(e => e.choice === name));
-    const dialog = el("dialog", { style: "width:min(560px,90vw);max-height:82vh;overflow:auto;padding:20px;background:#20232b;color:#eee;border:1px solid #777;border-radius:12px" });
-    const order = el("p", { style: "overflow-wrap:anywhere;color:#c4d9f7" });
-    const list = el("div", { style: "display:flex;flex-wrap:wrap;gap:8px;margin:14px 0" });
-    const actions = el("div", { style: "display:flex;gap:8px;justify-content:flex-end" });
-    const button = (label, fn) => {
-        const b = el("button", { type: "button" }, label);
-        b.onclick = fn;
-        return b;
+    const chosen = selected.filter(name => byName.has(name));
+    const dialog = el("dialog", { style: "width:min(760px,94vw);max-height:86vh;overflow:hidden;padding:0;background:#18212e;color:#edf2fa;border:1px solid #46566c;border-radius:12px;box-shadow:0 20px 80px #000b;font:14px/1.4 system-ui" });
+    dialog.setAttribute("aria-label","Style選択");
+    const header=el("div",{style:"display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid #46566c;gap:12px"});
+    const title=el("h3",{style:"margin:0;font-size:18px"},"Style 選択");
+    const count=el("span",{style:"color:#aebed0;font-variant-numeric:tabular-nums"});
+    header.append(title,count);
+    const body=el("div",{style:"display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;padding:14px 18px;max-height:58vh;overflow:auto"});
+    const paneStyle="display:flex;flex-direction:column;min-width:0;gap:8px";
+    const available=el("section",{style:paneStyle}), ordered=el("section",{style:paneStyle});
+    const toolbar=el("div",{style:"display:flex;align-items:center;justify-content:space-between;gap:8px"});
+    const search=el("input",{type:"search",placeholder:"Style名で絞り込み",style:"width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #52627b;border-radius:6px;background:#101823;color:inherit"});
+    const availableList=el("div",{style:"display:flex;flex-direction:column;gap:4px;max-height:40vh;overflow:auto;padding-right:3px"});
+    const orderList=el("div",{style:"display:flex;flex-direction:column;gap:4px;max-height:40vh;overflow:auto;padding-right:3px"});
+    const orderHeading=el("div",{style:"display:flex;align-items:center;justify-content:space-between;gap:8px"});
+    const cycle=el("div",{style:"font-size:12px;color:#aebed0;overflow-wrap:anywhere;padding:4px 0"});
+    const actions=el("div",{style:"display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid #46566c;background:#202b3b"});
+    const button=(label,fn,primary=false)=>{
+        const b=el("button",{type:"button",style:"border:1px solid #52627b;border-radius:6px;padding:7px 10px;background:"+(primary?"#326baf":"#253348")+";color:#edf2fa;cursor:pointer;font:inherit"},label);
+        b.onclick=fn;return b;
     };
-    const redraw = () => {
-        list.replaceChildren();
-        const names = chosen.map(name => connected.find(e => e.choice === name).label);
-        order.textContent = names.length ? names.join(" → ") + " → " + names[0] : "Styleをクリックして選択";
-        for (const e of connected) {
-            const index = chosen.indexOf(e.choice);
-            const b = button((index < 0 ? "＋ " : (index + 1) + ". ") + e.label, () => {
-                const i = chosen.indexOf(e.choice);
-                if (i >= 0) chosen.splice(i, 1);
-                else if (chosen.length < 256) chosen.push(e.choice);
-                redraw();
-            });
-            b.setAttribute("aria-pressed", String(index >= 0));
-            b.style.background = index >= 0 ? "#345e94" : "";
-            list.append(b);
+    const addAll=button("全選択",()=>{
+        for(const e of connected)if(!chosen.includes(e.choice)&&chosen.length<256)chosen.push(e.choice);
+        redraw();
+    });
+    const clear=button("クリア",()=>{chosen.length=0;redraw();});
+    toolbar.append(el("strong",{},"接続済み Style"),addAll);
+    orderHeading.append(el("strong",{},"生成順"),clear);
+    available.append(toolbar,search,availableList);ordered.append(orderHeading,orderList,cycle);
+    body.append(available,ordered);
+    function move(index,delta){
+        const to=index+delta;
+        if(to<0||to>=chosen.length)return;
+        [chosen[index],chosen[to]]=[chosen[to],chosen[index]];
+        redraw();
+    }
+    function toggle(name){
+        const i=chosen.indexOf(name);
+        if(i>=0)chosen.splice(i,1);
+        else if(chosen.length<256)chosen.push(name);
+        redraw();
+    }
+    function redraw(){
+        const query=String(search.value||"").normalize("NFKC").toLowerCase().trim();
+        count.textContent=chosen.length+" / "+connected.length+" 選択中";
+        const availScroll=availableList.scrollTop, orderScroll=orderList.scrollTop;
+        availableList.replaceChildren();orderList.replaceChildren();
+        let shown=0;
+        for(const entry of connected){
+            if(query&&!((entry.label+" "+entry.choice).normalize("NFKC").toLowerCase().includes(query)))continue;
+            shown++;
+            const index=chosen.indexOf(entry.choice);
+            const b=button("",()=>toggle(entry.choice));
+            b.setAttribute("aria-pressed",String(index>=0));
+            b.setAttribute("aria-label",(index>=0?"選択解除: ":"選択: ")+entry.label);
+            b.style.display="flex";b.style.alignItems="center";b.style.gap="9px";b.style.textAlign="left";
+            b.style.background=index>=0?"#263f58":"#202b3b";
+            b.style.borderColor=index>=0?"#6d9bc4":"#36465b";
+            b.append(el("span",{style:"flex:none;width:22px;text-align:center;color:"+(index>=0?"#9bcaff":"#aebed0")},index>=0?"✓":"＋"),
+                     el("span",{style:"flex:1;min-width:0;overflow-wrap:anywhere"},entry.label));
+            if(index>=0)b.append(el("span",{style:"color:#9bcaff;font-size:12px"},String(index+1)));
+            availableList.append(b);
         }
-        if (!connected.length) list.textContent = "接続済みのStyleプリセットがありません。";
-    };
-    actions.append(button("選択解除", () => { chosen.length = 0; redraw(); }),
-        button("キャンセル", () => dialog.close()),
-        button("適用", () => {
-            apply(chosen.length ? JSON.stringify(chosen) : STYLES[0]);
-            dialog.close();
-        }));
-    dialog.append(el("h3", {}, "Style choice — 循環順"), order, list, actions);
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
-    document.body.append(dialog);
-    redraw();
-    dialog.showModal();
+        if(!shown)availableList.append(el("p",{style:"margin:6px;color:#aebed0"},connected.length?"一致するStyleがありません。":"Style Reference Setを接続してください。"));
+        chosen.forEach((name,index)=>{
+            const row=el("div",{style:"display:flex;align-items:center;gap:5px;background:#202b3b;border:1px solid #36465b;border-radius:6px;padding:6px"});
+            const label=el("span",{style:"flex:1;min-width:0;overflow-wrap:anywhere"},byName.get(name).label);
+            const up=button("↑",()=>move(index,-1)),down=button("↓",()=>move(index,1)),remove=button("×",()=>toggle(name));
+            up.disabled=index===0;down.disabled=index===chosen.length-1;
+            up.setAttribute("aria-label",byName.get(name).label+"を前へ");
+            down.setAttribute("aria-label",byName.get(name).label+"を後へ");
+            remove.setAttribute("aria-label",byName.get(name).label+"の選択解除");
+            row.append(el("span",{style:"flex:none;width:23px;color:#9bcaff;text-align:center;font-variant-numeric:tabular-nums"},String(index+1)),label,up,down,remove);
+            orderList.append(row);
+        });
+        if(!chosen.length)orderList.append(el("p",{style:"margin:6px;color:#aebed0"},"左側からStyleを選択"));
+        cycle.textContent=chosen.length?"末尾まで生成したら先頭へ戻ります。":"未選択で適用すると「指定なし」になります。";
+        addAll.disabled=!connected.length||chosen.length>=Math.min(connected.length,256);
+        clear.disabled=!chosen.length;
+        availableList.scrollTop=availScroll;orderList.scrollTop=orderScroll;
+    }
+    search.oninput=redraw;
+    actions.append(button("キャンセル",()=>dialog.close()),button("適用",()=>{
+        apply(chosen.length?JSON.stringify(chosen):STYLES[0]);dialog.close();
+    },true));
+    dialog.append(header,body,actions);
+    dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+    document.body.append(dialog);redraw();dialog.showModal();
+    search.focus?.();
 }
 
 // Graph lifecycle and title-change events work in both Vue Nodes and
@@ -407,6 +460,7 @@ function installPresetLabels(node, spec) {
     let previousSelection = null;
     let lastChoice = widget(node, "choice")?.value;
     let wrappedChoice = null;
+    let pickerButton = null;
     const currentChoices = () => {
         const values = visibleEntries(node, spec).map(e => e.choice);
         if (stylePresetSpec(spec)) {
@@ -427,6 +481,19 @@ function installPresetLabels(node, spec) {
             !previousChoices || values.length !== previousChoices.length ||
             values.some((value, i) => value !== previousChoices[i]);
         labelsByChoice = new Map(entries.map((e, i) => [e.choice, labels[i]]));
+        if (stylePresetSpec(spec) && (!pickerButton || !node.widgets?.includes(pickerButton)) && typeof node.addWidget === "function") {
+            // One click from the node, without opening the combo menu first.
+            pickerButton = node.addWidget("button", "Style 選択…", null, () => {
+                const current = widget(node, "choice");
+                if (!current) return;
+                openStyleChoices(node, spec, current.value, value => {
+                    current.value = value;
+                    current.callback?.(value);
+                    node.setDirtyCanvas?.(true, true);
+                });
+            }, { serialize: false });
+            if (pickerButton) pickerButton.serialize = false;
+        }
         if (stylePresetSpec(spec) && wrappedChoice !== choice) {
             wrappedChoice = choice;
             const original = choice.callback;

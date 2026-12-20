@@ -186,3 +186,26 @@ test("a literal custom tag is registered from search without dictionary hits or 
     assert.deepEqual(draft.payload().manual_tags,["my_custom_tag_(oc)"]);
     assert.match(src,/自作タグとして登録:[^\n]+withBusy/);
 });
+
+test("WD14 threshold defaults to 10%, but dictionary and Danbooru candidates are not gated by model score",async()=>{
+    const {createHistoryTagDraft,candidateThreshold,DEFAULT_WD14_THRESHOLD}=await load;
+    assert.equal(DEFAULT_WD14_THRESHOLD,.10);
+    const draft=createHistoryTagDraft({tags:"",manual_tags:[],archived:true},[]);
+    draft.merge([description("embarrassed","ok",{confidence:.03,auto_sub_category:"expression"}),
+                 description("from_above","ok",{confidence:.09,auto_sub_category:"pose"}),
+                 description("smile","ok",{confidence:.15,auto_sub_category:"expression"})],"WD14");
+    const hits=new Set();
+    const threshold=t=>candidateThreshold(draft,t,hits,DEFAULT_WD14_THRESHOLD);
+    assert.equal(draft.canAdd("embarrassed",threshold("embarrassed")),false);
+    assert.equal(draft.canAdd("from_above",threshold("from_above")),false);
+    assert.equal(draft.canAdd("smile",threshold("smile")),true);
+    draft.merge([description("embarrassed","ok",{confidence:null,auto_sub_category:"expression"})],"検索");
+    hits.add("embarrassed");
+    assert.equal(draft.rows.get("embarrassed").confidence,.03);
+    assert.equal(draft.add("embarrassed",threshold("embarrassed")),true);
+    draft.merge([description("from_above","ok",{confidence:null,auto_sub_category:"pose"})],"Danbooru");
+    assert.equal(draft.add("from_above",threshold("from_above")),true);
+    assert.deepEqual(draft.payload().manual_tags,["embarrassed","from_above"]);
+    assert.match(src,/threshold\.value=String\(DEFAULT_WD14_THRESHOLD\)/);
+    assert.match(src,/await ensureSemantic\(\)/);
+});

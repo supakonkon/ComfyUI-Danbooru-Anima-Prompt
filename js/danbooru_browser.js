@@ -5420,7 +5420,8 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         const status=await fetch("/danbooru_anima/vec_status").then(r=>r.json());
                         if(status.ready)return true;
                         if(status.deps_ok===false)throw Error("意味検索の依存パッケージが不足しています");
-                        if(!status.files_ok&&!window.confirm("多言語E5モデルとタグ索引を準備しますか？ 初回はダウンロード・索引処理に時間がかかります。"))return false;
+                        // The editor automatically reuses an installed index, without initiating an unexpected download.
+                        if(!status.files_ok)return false;
                         await fetch("/danbooru_anima/vec_init",{method:"POST"});
                         for(let i=0;i<600;i++){
                             await new Promise(resolve=>setTimeout(resolve,1500));

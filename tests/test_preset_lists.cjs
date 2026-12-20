@@ -32,7 +32,11 @@ test("both preset switches autogrow on connection and preserve saved sockets and
                     assert.equal(this.inputs[i].link, null, "Never remove a connected slot");
                     this.inputs.splice(i, 1);
                 },
-                addWidget() { assert.fail("No custom add/remove buttons"); },
+                addWidget(type,name,value,callback,options) {
+                    assert.equal(spec.node,"AnimaStylePresetSwitch");
+                    assert.equal(type,"button");assert.equal(name,"Style 選択…");assert.equal(options.serialize,false);
+                    const w={type,name,value,callback,options};this.widgets.push(w);return w;
+                },
                 setDirtyCanvas() {}
             };
             graph.nodes.push(n);
@@ -110,12 +114,12 @@ test("Style choice stores click order in the existing combo and restores old out
     const app = {registerExtension: x => extensions.push(x), configuringGraph: false, rootGraph: graph};
     let dialog;
     class Element {
-        constructor(tag) { this.tag = tag; this.children = []; this._style = {}; }
+        constructor(tag) { this.tag = tag; this.children = []; this._style = {}; this.attrs={}; this.value=""; }
         set style(value) { this._style = {}; }
         get style() { return this._style; }
         append(...items) { this.children.push(...items); }
         replaceChildren(...items) { this.children = items; }
-        setAttribute() {}
+        setAttribute(name,value) { this.attrs[name]=value; }
         addEventListener(event, cb) { this[event] = cb; }
         remove() {}
         showModal() { dialog = this; }
@@ -134,6 +138,7 @@ test("Style choice stores click order in the existing combo and restores old out
         getInputNode(i) { return this.inputs[i].source; },
         addInput(name,type) { this.inputs.push({name,type,link:null}); },
         addOutput(name,type) { this.outputs.push({name,type}); },
+        addWidget(type,name,value,callback,options) { const w={type,name,value,callback,options};this.widgets.push(w);return w; },
         setDirtyCanvas() {}
     };
     graph.nodes.push(n);
@@ -141,18 +146,32 @@ test("Style choice stores click order in the existing combo and restores old out
     assert.deepEqual(n.outputs.slice(0,3),oldOutputs);
     assert.equal(n.outputs[3].type,"ANIMA_STYLE_PLAN");
     assert.ok(choice.options.values().includes("複数選択…"));
-    choice.value = "複数選択…";
-    choice.callback(choice.value);
+    const picker=n.widgets.find(w=>w.name==="Style 選択…");
+    assert.equal(picker.options.serialize,false);
+    picker.callback();
     assert.equal(choice.value,"絵師1");
-    const list = dialog.children[2];
-    // Initially A; toggle A off, click B then A.
-    list.children.find(b => b.textContent.endsWith("A")).onclick();
-    list.children.find(b => b.textContent.endsWith("B")).onclick();
-    list.children.find(b => b.textContent.endsWith("A")).onclick();
-    dialog.children[3].children.find(b => b.textContent === "適用").onclick();
+    const available=dialog.children[1].children[0],list=available.children[2];
+    const ordered=dialog.children[1].children[1].children[1];
+    const choose=label=>list.children.find(b=>b.attrs["aria-label"]?.endsWith(": "+label)).onclick();
+    // Initially A. Add B, then move B before A without deselecting/reselecting.
+    choose("B");
+    assert.deepEqual(ordered.children.map(row=>row.children[1].textContent),["A","B"]);
+    ordered.children[1].children[2].onclick();
+    assert.deepEqual(ordered.children.map(row=>row.children[1].textContent),["B","A"]);
+    // Filter available references without discarding the selected order.
+    available.children[1].value="絵師1";available.children[1].oninput();
+    assert.equal(list.children.length,1);
+    assert.deepEqual(ordered.children.map(row=>row.children[1].textContent),["B","A"]);
+    assert.equal(choice.value,"絵師1");
+    dialog.children[2].children.find(b=>b.textContent==="適用").onclick();
     assert.deepEqual(JSON.parse(choice.value),["絵師3","絵師1"]);
     assert.equal(choice.options.getOptionLabel(choice.value),"B → A");
     assert.ok(choice.options.values().includes(choice.value));
+    // Menu action still works for promoted subgraph widgets; cancel preserves choice.
+    choice.value="複数選択…";choice.callback(choice.value);
+    assert.deepEqual(JSON.parse(choice.value),["絵師3","絵師1"]);
+    dialog.children[2].children.find(b=>b.textContent==="キャンセル").onclick();
+    assert.deepEqual(JSON.parse(choice.value),["絵師3","絵師1"]);
     // Switching back through the original combo needs no recabling.
     choice.value = "Danbooru Direct";
     choice.callback(choice.value);
