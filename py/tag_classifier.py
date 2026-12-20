@@ -249,12 +249,14 @@ def default_mappings_status():
         source = "github_main" if remote else "local"
         error = _DEFAULT_MAPPING_ERROR if enabled else None
         blob = _DEFAULT_MAPPING_BLOB if remote else None
-    user_map = _load_user_mappings()
-    patterns = _load_pattern_rules()
-    direct = sum(tag in user_map for tag in mapping)
+    with user_config.LOCK:
+        user_map = {user_config.normalize_tag(k): v for k, v in _load_user_mappings().items()}
+        patterns = {user_config.normalize_tag(k): v for k, v in _load_pattern_rules().items()}
+    normalized = [user_config.normalize_tag(t) for t in mapping]
+    direct = sum(tag in user_map for tag in normalized)
     patterned = sum(tag not in user_map and any(
-        keyword in tag.lower() and cat in ALL_SUB_KEYS for keyword, cat in patterns.items())
-        for tag in mapping)
+        keyword in tag and cat in ALL_SUB_KEYS for keyword, cat in patterns.items())
+        for tag in normalized)
     return {"source": source, "sync_enabled": enabled, "sync_error": error,
             "github_blob": blob, "entries": len(mapping), "revision": _mapping_revision(mapping),
             "user_overrides": direct, "pattern_overrides": patterned}
@@ -269,7 +271,7 @@ def classify_general(tags, _user_mappings=None):
             supplied = {"mappings": _load_user_mappings(), "patterns": _load_pattern_rules()}
     user_map = {user_config.normalize_tag(k): v for k, v in supplied["mappings"].items()}
     pattern_rules = {user_config.normalize_tag(k): v for k, v in supplied["patterns"].items()}
-    default_map = _load_default_mappings()
+    default_map = {user_config.normalize_tag(k): v for k, v in _load_default_mappings().items()}
     result = {k: [] for k in ALL_SUB_KEYS}
     uncategorized = []
     for tag in tags:
