@@ -1,6 +1,9 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import sys
+import types
+from unittest.mock import patch
 
 p = Path(__file__).resolve().parents[1] / "py" / "anima_reference_profiles.py"
 spec = importlib.util.spec_from_file_location("refs", p)
@@ -46,21 +49,46 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(list(style.INPUT_TYPES()["optional"]), ["Danbooru", "Artist1"])
         self.assertIn("Artist65", style.INPUT_TYPES()["optional"])
         self.assertIs(style.VALIDATE_INPUTS(["絵師65"]), True)
-        self.assertEqual(style.route(["絵師65"], [1.0], [True], Artist65=[S]), (a,b,1.0))
+        self.assertEqual(style.route(["絵師65"], [1.0], [True], Artist65=[S])[:3], (a,b,1.0))
         self.assertEqual(style.check_lazy_status(["絵師6"], [1.0], [True], Artist1=[S]), ["Artist6"])
-        self.assertEqual(style.route(["絵師6"], [1.0], [True], Artist6=[S]), (a,b,1.0))
+        self.assertEqual(style.route(["絵師6"], [1.0], [True], Artist6=[S])[:3], (a,b,1.0))
 
     def test_style(self):
         a,b=Image(),Image()
         pair,=r.AnimaStylePreset().pack(a,b)
         switch=r.AnimaStylePresetSwitch()
         self.assertEqual(switch.check_lazy_status(["指定なし"],[1.0],[True]),[])
-        self.assertEqual(switch.route(["指定なし"],[1.0],[True]),(None,None,0.0))
-        self.assertEqual(switch.route(["Danbooru Direct"],[1.0],[True],Danbooru=[a]),(a,None,1.0))
+        self.assertEqual(switch.route(["指定なし"],[1.0],[True])[:3],(None,None,0.0))
+        self.assertEqual(switch.route(["Danbooru Direct"],[1.0],[True],Danbooru=[a])[:3],(a,None,1.0))
         for name,key in zip(r.STYLES[2:], (f'Artist{i}' for i in range(1, 6))):
             self.assertEqual(switch.check_lazy_status([name],[1.0],[True]),[key])
-            self.assertEqual(switch.route([name],[1.0],[True],**{key:[pair]}),(a,b,1.0))
-            self.assertEqual(switch.route([name],[1.0],[False],**{key:[pair]}),(a,None,1.0))
+            self.assertEqual(switch.route([name],[1.0],[True],**{key:[pair]})[:3],(a,b,1.0))
+            self.assertEqual(switch.route([name],[1.0],[False],**{key:[pair]})[:3],(a,None,1.0))
+
+    def test_style_choice_order_and_one_fixed_plan_output(self):
+        a,b,c,d = (Image() for _ in range(4))
+        switch = r.AnimaStylePresetSwitch()
+        self.assertEqual(switch.RETURN_TYPES, ("IMAGE", "IMAGE", "FLOAT", "ANIMA_STYLE_PLAN"))
+        choice = ['["絵師3","Danbooru Direct","絵師1"]']
+        self.assertIs(switch.VALIDATE_INPUTS(choice), True)
+        self.assertIsNot(switch.VALIDATE_INPUTS(['["絵師1","絵師1"]']), True)
+        self.assertIsNot(switch.VALIDATE_INPUTS(['["指定なし","絵師1"]']), True)
+        self.assertEqual(switch.check_lazy_status(choice,[1.0],[True],Artist3=[(a,b)]),
+                         ["Danbooru", "Artist1"])
+        graph = types.ModuleType("comfy_execution.graph")
+        graph.ExecutionBlocker = type("ExecutionBlocker", (), {"__init__": lambda self, msg: None})
+        with patch.dict(sys.modules, {"comfy_execution.graph": graph}):
+            one,two,strength,plan = switch.route(choice,[.8],[True],
+                       Artist3=[(a,b)],Danbooru=[c],Artist1=[(d,None)])
+        self.assertIsInstance(one, graph.ExecutionBlocker)
+        self.assertIsInstance(two, graph.ExecutionBlocker)
+        self.assertEqual(strength, .8)
+        self.assertEqual(plan, {"cycle": True,"strength": .8,
+                         "groups": [("Artist3",(a,b)),("Danbooru",(c,None)),("Artist1",(d,None))]})
+        self.assertEqual(switch.route(["絵師3"],[.8],[False],Artist3=[(a,b)])[3],
+                         {"cycle":False,"strength":.8,"groups":[("Artist3",(a,None))]})
+        self.assertEqual(switch.route(["指定なし"],[1.0],[False])[3],
+                         {"cycle":False,"strength":0.0,"groups":[]})
 
 if __name__ == "__main__":
     unittest.main()

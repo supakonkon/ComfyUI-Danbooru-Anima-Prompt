@@ -263,7 +263,16 @@ function visibleEntries(node, spec) {
     return [...spec.special.map(choice => ({ choice, slot: null })),
         ...numbered.map(({slot, n}) => ({ choice: spec.labelPrefix + n, slot }))];
 }
+function ensureStylePlanOutput(node, spec) {
+    // Old workflow snapshots can restore only the original three outputs.
+    // Append the new port, never renumber existing output links.
+    if (stylePresetSpec(spec) && Array.isArray(node.outputs) &&
+        !node.outputs.some(output => output.type === "ANIMA_STYLE_PLAN")) {
+        node.addOutput("Style Plan", "ANIMA_STYLE_PLAN");
+    }
+}
 function ensureSparePreset(node, spec) {
+    ensureStylePlanOutput(node, spec);
     // Workflow inputs, not the node definition or a stored counter, are the
     // authority. Never cut back an existing node to an initial slot count.
     const entries = visibleEntries(node, spec).filter(e => e.slot);
@@ -277,11 +286,27 @@ function ensureSparePreset(node, spec) {
 // Keep actual connected slots and the selected slot by their existing names,
 // and exactly one spare after the highest retained number. In particular,
 // do not preserve a legacy bank of 64 empty sockets or use a starting count.
+function decodeStyleChoices(value) {
+    if (typeof value !== "string" || !value.startsWith("[")) return null;
+    try {
+        const choices = JSON.parse(value);
+        return Array.isArray(choices) && choices.length && choices.every(x => typeof x === "string") ? choices : null;
+    } catch { return null; }
+}
+
+const MULTI_ACTION = "複数選択…";
+const stylePresetSpec = spec => spec.type === "ANIMA_STYLE_REF";
+function selectedChoices(node, spec) {
+    const value = widget(node, "choice")?.value;
+    return stylePresetSpec(spec) ? (decodeStyleChoices(value) || [value]) : [value];
+}
+
 function reconcilePresetInputs(node, spec) {
-    const selected = widget(node, "choice")?.value;
+    ensureStylePlanOutput(node, spec);
+    const selected = selectedChoices(node, spec);
     const numbered = (node.inputs || []).filter(input => presetNumber(input.name, spec));
     const retained = numbered.filter(input => input.link != null ||
-        selected === spec.labelPrefix + presetNumber(input.name, spec));
+        selected.includes(spec.labelPrefix + presetNumber(input.name, spec)));
     const spare = Math.max(0, ...retained.map(input => presetNumber(input.name, spec))) + 1;
     const spareName = spec.prefix + spare;
     let removed = false;
@@ -291,7 +316,7 @@ function reconcilePresetInputs(node, spec) {
         const input = node.inputs[i];
         const n = presetNumber(input.name, spec);
         if (!n || input.link != null || input.name === spareName ||
-            selected === spec.labelPrefix + n) continue;
+            selected.includes(spec.labelPrefix + n)) continue;
         node.removeInput(i);
         if (!node.inputs.includes(input)) removed = true;
     }
@@ -318,6 +343,56 @@ function presetLabels(node, spec, entries) {
     );
 }
 
+// The existing combo is the sole choice state. The command opens an ordered
+// multi-picker and writes a JSON array back into the same serialized widget.
+function openStyleChoices(node, spec, previous, apply) {
+    const options = visibleEntries(node, spec);
+    const labels = presetLabels(node, spec, options);
+    const connected = options.map((entry, i) => ({ ...entry, label: labels[i] }))
+        .filter(e => e.choice !== STYLES[0] &&
+            node.inputs?.some(p => p.name === (e.slot || "Danbooru") && p.link != null));
+    const selected = decodeStyleChoices(previous) || (previous !== STYLES[0] ? [previous] : []);
+    const chosen = selected.filter(name => connected.some(e => e.choice === name));
+    const dialog = el("dialog", { style: "width:min(560px,90vw);max-height:82vh;overflow:auto;padding:20px;background:#20232b;color:#eee;border:1px solid #777;border-radius:12px" });
+    const order = el("p", { style: "overflow-wrap:anywhere;color:#c4d9f7" });
+    const list = el("div", { style: "display:flex;flex-wrap:wrap;gap:8px;margin:14px 0" });
+    const actions = el("div", { style: "display:flex;gap:8px;justify-content:flex-end" });
+    const button = (label, fn) => {
+        const b = el("button", { type: "button" }, label);
+        b.onclick = fn;
+        return b;
+    };
+    const redraw = () => {
+        list.replaceChildren();
+        const names = chosen.map(name => connected.find(e => e.choice === name).label);
+        order.textContent = names.length ? names.join(" → ") + " → " + names[0] : "Styleをクリックして選択";
+        for (const e of connected) {
+            const index = chosen.indexOf(e.choice);
+            const b = button((index < 0 ? "＋ " : (index + 1) + ". ") + e.label, () => {
+                const i = chosen.indexOf(e.choice);
+                if (i >= 0) chosen.splice(i, 1);
+                else if (chosen.length < 256) chosen.push(e.choice);
+                redraw();
+            });
+            b.setAttribute("aria-pressed", String(index >= 0));
+            b.style.background = index >= 0 ? "#345e94" : "";
+            list.append(b);
+        }
+        if (!connected.length) list.textContent = "接続済みのStyleプリセットがありません。";
+    };
+    actions.append(button("選択解除", () => { chosen.length = 0; redraw(); }),
+        button("キャンセル", () => dialog.close()),
+        button("適用", () => {
+            apply(chosen.length ? JSON.stringify(chosen) : STYLES[0]);
+            dialog.close();
+        }));
+    dialog.append(el("h3", {}, "Style choice — 循環順"), order, list, actions);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    redraw();
+    dialog.showModal();
+}
+
 // Graph lifecycle and title-change events work in both Vue Nodes and
 // classic canvas. Do not depend on the legacy canvas drawing callback.
 const installedPresetLabels = new WeakMap();
@@ -329,18 +404,52 @@ function installPresetLabels(node, spec) {
     let labelsByChoice = new Map();
     let previousLabels = null;
     let previousChoices = null;
-    const currentChoices = () => visibleEntries(node, spec).map(e => e.choice);
+    let previousSelection = null;
+    let lastChoice = widget(node, "choice")?.value;
+    let wrappedChoice = null;
+    const currentChoices = () => {
+        const values = visibleEntries(node, spec).map(e => e.choice);
+        if (stylePresetSpec(spec)) {
+            const current = widget(node, "choice")?.value;
+            if (decodeStyleChoices(current)) values.unshift(current);
+            values.unshift(MULTI_ACTION);
+        }
+        return values;
+    };
     const refresh = () => {
         const choice = widget(node, "choice");
         if (!choice?.options) return;
         const entries = visibleEntries(node, spec);
         const values = entries.map(e => e.choice);
         const labels = presetLabels(node, spec, entries);
-        const changed = !previousLabels || labels.length !== previousLabels.length ||
+        const changed = !previousLabels || (stylePresetSpec(spec) && choice.value !== previousSelection) || labels.length !== previousLabels.length ||
             labels.some((label, i) => label !== previousLabels[i]) ||
             !previousChoices || values.length !== previousChoices.length ||
             values.some((value, i) => value !== previousChoices[i]);
         labelsByChoice = new Map(entries.map((e, i) => [e.choice, labels[i]]));
+        if (stylePresetSpec(spec) && wrappedChoice !== choice) {
+            wrappedChoice = choice;
+            const original = choice.callback;
+            choice.callback = function(value, ...args) {
+                if (value === MULTI_ACTION) {
+                    const previous = lastChoice === MULTI_ACTION ? STYLES[0] : (lastChoice ?? STYLES[0]);
+                    choice.value = previous;
+                    openStyleChoices(node, spec, previous, next => {
+                        choice.value = next;
+                        lastChoice = next;
+                        original?.call(this, next, ...args);
+                        refresh();
+                        node.setDirtyCanvas?.(true, true);
+                    });
+                    return;
+                }
+                lastChoice = value;
+                const result = original?.call(this, value, ...args);
+                refresh();
+                return result;
+            };
+        }
+        if (choice.value !== MULTI_ACTION) lastChoice = choice.value;
         // A copied provider on a promoted subgraph widget still sees live
         // inputs. Replace the provider when the list changes so the Vue combo
         // also invalidates its cached options. The frontend's node-def refresh
@@ -348,9 +457,14 @@ function installPresetLabels(node, spec) {
         const optionsReset = typeof choice.options.values !== "function";
         if (changed || optionsReset || typeof choice.options.getOptionLabel !== "function") {
             choice.options.values = () => currentChoices();
-            choice.options.getOptionLabel = value => labelsByChoice.get(value) ?? String(value ?? "");
+            choice.options.getOptionLabel = value => {
+                const chosen = stylePresetSpec(spec) && decodeStyleChoices(value);
+                return chosen ? chosen.map(k => labelsByChoice.get(k) || k).join(" → ") :
+                    labelsByChoice.get(value) ?? String(value ?? "");
+            };
             previousLabels = labels;
             previousChoices = values;
+            previousSelection = choice.value;
         }
         let dirty = changed || optionsReset;
         for (let i = 0; i < entries.length; i++) {

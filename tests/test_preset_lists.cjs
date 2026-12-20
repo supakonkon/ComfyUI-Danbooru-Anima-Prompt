@@ -103,3 +103,58 @@ test("both preset switches autogrow on connection and preserve saved sockets and
         assert.equal(sparse.widgets[0].value, spec.label + "8");
     }
 });
+
+test("Style choice stores click order in the existing combo and restores old output slots", () => {
+    const extensions = [];
+    const graph = {nodes: []};
+    const app = {registerExtension: x => extensions.push(x), configuringGraph: false, rootGraph: graph};
+    let dialog;
+    class Element {
+        constructor(tag) { this.tag = tag; this.children = []; this._style = {}; }
+        set style(value) { this._style = {}; }
+        get style() { return this._style; }
+        append(...items) { this.children.push(...items); }
+        replaceChildren(...items) { this.children = items; }
+        setAttribute() {}
+        addEventListener(event, cb) { this[event] = cb; }
+        remove() {}
+        showModal() { dialog = this; }
+        close() {}
+    }
+    const document = {createElement: tag => new Element(tag), body: new Element("body")};
+    const source = fs.readFileSync(path.join(__dirname, "../js/anima_reference_profiles.js"), "utf8");
+    vm.runInNewContext(source.replace(/^import .*;$/gm, ""), {app, document});
+    const ext = extensions.find(x => x.name === "Anima.ReferencePresetLabels");
+    const choice = {name:"choice",value:"絵師1",options:{values:["指定なし","Danbooru Direct","絵師1"]}};
+    const oldOutputs = [{name:"Style1",type:"IMAGE",links:[7]},{name:"Style2",type:"IMAGE",links:[8]},{name:"style_strength",type:"FLOAT",links:[9]}];
+    const n = {
+        type:"AnimaStylePresetSwitch", graph, widgets:[choice], outputs:[...oldOutputs],
+        inputs:[{name:"Danbooru",link:11},{name:"Artist1",link:12,source:{type:"AnimaStylePreset",title:"A"}},
+                {name:"Artist3",link:13,source:{type:"AnimaStylePreset",title:"B"}}],
+        getInputNode(i) { return this.inputs[i].source; },
+        addInput(name,type) { this.inputs.push({name,type,link:null}); },
+        addOutput(name,type) { this.outputs.push({name,type}); },
+        setDirtyCanvas() {}
+    };
+    graph.nodes.push(n);
+    ext.nodeCreated(n);
+    assert.deepEqual(n.outputs.slice(0,3),oldOutputs);
+    assert.equal(n.outputs[3].type,"ANIMA_STYLE_PLAN");
+    assert.ok(choice.options.values().includes("複数選択…"));
+    choice.value = "複数選択…";
+    choice.callback(choice.value);
+    assert.equal(choice.value,"絵師1");
+    const list = dialog.children[2];
+    // Initially A; toggle A off, click B then A.
+    list.children.find(b => b.textContent.endsWith("A")).onclick();
+    list.children.find(b => b.textContent.endsWith("B")).onclick();
+    list.children.find(b => b.textContent.endsWith("A")).onclick();
+    dialog.children[3].children.find(b => b.textContent === "適用").onclick();
+    assert.deepEqual(JSON.parse(choice.value),["絵師3","絵師1"]);
+    assert.equal(choice.options.getOptionLabel(choice.value),"B → A");
+    assert.ok(choice.options.values().includes(choice.value));
+    // Switching back through the original combo needs no recabling.
+    choice.value = "Danbooru Direct";
+    choice.callback(choice.value);
+    assert.equal(choice.value,"Danbooru Direct");
+});

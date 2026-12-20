@@ -306,6 +306,9 @@ class PresetInputs(dict):
             return (self.socket_type, {"lazy": True})
         raise KeyError(key)
 
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
 
 def preset_key(choice, label_prefix, socket_prefix):
     if isinstance(choice, str):
@@ -419,12 +422,29 @@ class AnimaCharaPairRouter:
                 n == 2, append_tags(prompt, identity, outfit), identity, outfit)
 
 
+def style_choices(value):
+    """Scalar = legacy single choice; JSON list = explicit ordered cycling."""
+    if isinstance(value, str) and value.startswith("["):
+        try:
+            choices = json.loads(value)
+        except ValueError as exc:
+            raise ValueError("Invalid Style choice list") from exc
+        if not isinstance(choices, list) or not 1 <= len(choices) <= 256:
+            raise ValueError("Select 1–256 Style presets")
+        if any(not isinstance(name, str) or name == STYLES[0] for name in choices):
+            raise ValueError("指定なし is a single choice, not a cycling reference")
+        if len(set(choices)) != len(choices):
+            raise ValueError("Duplicate Style choice")
+        return True, choices
+    return False, [value]
+
+
 class AnimaStylePresetSwitch:
     CATEGORY = "Danbooru Anima"
     FUNCTION = "route"
     INPUT_IS_LIST = True
-    RETURN_TYPES = AnimaStyleSnapRefs.RETURN_TYPES
-    RETURN_NAMES = AnimaStyleSnapRefs.RETURN_NAMES
+    RETURN_TYPES = (*AnimaStyleSnapRefs.RETURN_TYPES, "ANIMA_STYLE_PLAN")
+    RETURN_NAMES = (*AnimaStyleSnapRefs.RETURN_NAMES, "Style Plan")
     KEYS = ("Artist1",)
     CHOICES = STYLES[:3]
 
@@ -451,32 +471,48 @@ class AnimaStylePresetSwitch:
         try:
             value = single(choice, "Style choice")
             if value is not None:
-                cls._key(value)
+                _, choices = style_choices(value)
+                for name in choices:
+                    cls._key(name)
             return True
         except ValueError as exc:
             return str(exc)
 
     def _selection(self, choice, style_strength):
-        key = self._key(single(choice, "Style choice"))
+        cycle, names = style_choices(single(choice, "Style choice"))
+        keys = [self._key(name) for name in names]
         strength = float(single(style_strength, "Style strength"))
-        if key is None or strength <= 0:
-            return None, 0.0
-        return key, strength
+        if strength <= 0 or keys == [None]:
+            return cycle, [], 0.0
+        return cycle, keys, strength
 
     def check_lazy_status(self, choice, style_strength, use_style2, **presets):
-        key, _ = self._selection(choice, style_strength)
-        return [key] if key and missing(presets.get(key)) else []
+        _, keys, _ = self._selection(choice, style_strength)
+        return [key for key in keys if missing(presets.get(key))]
 
     def route(self, choice, style_strength, use_style2, **presets):
-        key, strength = self._selection(choice, style_strength)
-        if key is None:
-            return None, None, 0.0
-        ref = single(presets.get(key), key)
-        if key == "Danbooru":
-            return require_image(ref, key), None, strength
-        return (require_image(ref[0], key),
-                require_image(ref[1], key + " Style2") if single(use_style2, "Style2") else None,
-                strength)
+        cycle, keys, strength = self._selection(choice, style_strength)
+        second_on = single(use_style2, "Style2")
+        groups = []
+        for key in keys:
+            ref = single(presets.get(key), key)
+            if key == "Danbooru":
+                first, second = require_image(ref, key), None
+            else:
+                first = require_image(ref[0], key)
+                # A cycling list may mix one- and two-reference presets.
+                second = (require_image(ref[1], key + " Style2")
+                          if second_on and (ref[1] is not None or not cycle) else None)
+            groups.append((key, (first, second)))
+        plan = {"cycle": cycle, "strength": strength, "groups": groups}
+        if cycle and groups:
+            # Multi-style is a Modal-only operation. Never silently apply just
+            # the first Style to legacy IMAGE outputs in a normal local graph.
+            from comfy_execution.graph import ExecutionBlocker
+            blocked = ExecutionBlocker("Connect Style Plan to Modal Generate for multiple Style choices")
+            return blocked, blocked, strength, plan
+        first, second = groups[0][1] if groups else (None, None)
+        return first, second, strength, plan
 
 
 for _cls, _title in (
