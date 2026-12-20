@@ -265,7 +265,7 @@ def remove_history(pid):
         meta = read(pid)
         if not meta:
             return False
-        if not meta.get("use_count"):
+        if not _visible_entry(meta):
             return True
         meta["deleted_at"] = now()
         meta["use_count"] = 0
@@ -321,6 +321,7 @@ def selected(prompt):
 
 
 _MAX_MANUAL_TAGS = 200
+_MAX_EXCLUDED_TAGS = 4000
 _MAX_PASTE = 100_000
 _SCORE = r"(?:\d+(?:\.\d+)?|\.\d+)%?"
 
@@ -335,8 +336,11 @@ def merged_groups(meta, base=None):
     """Copy authoritative groups; classify only additions via the local DB."""
     from .user_tag_config import normalize_tag
     original = base if base is not None else meta.get("classified", {})
-    result = {k: list(original.get(k, [])) for k in _GROUPS}
-    seen = {normalize_tag(t) for t in result["all"]}
+    excluded = {normalize_tag(t) for t in meta.get("excluded_tags", [])}
+    result = {k: [t for t in original.get(k, []) if normalize_tag(t) not in excluded] for k in _GROUPS}
+    # If a manual tag subsequently becomes an original tag, an explicit
+    # exclusion still wins. Never reintroduce it through the manual array.
+    seen = {normalize_tag(t) for t in original.get("all", [])} | excluded
     additions = []
     for raw in meta.get("manual_tags", []):
         tag = normalize_tag(raw)
@@ -426,7 +430,8 @@ def _describe_tags(meta, candidates, min_confidence=0.35):
     tags = list(dict.fromkeys(t for t, _ in candidates if _valid_manual_tag(t)))
     categories = tag_db.batch_lookup(tags)
     existing = {cfg.normalize_tag(t) for t in (meta.get("post") or {}).get("tag_string", "").split()}
-    manual = set(meta.get("manual_tags", []))
+    manual = {cfg.normalize_tag(t) for t in meta.get("manual_tags", [])}
+    excluded = {cfg.normalize_tag(t) for t in meta.get("excluded_tags", [])}
     original_groups = {cfg.normalize_tag(t): k for k in _GROUPS if k != "all"
                        for t in meta.get("classified", {}).get(k, [])}
     blacklist = db._get_blacklist_set()
@@ -449,6 +454,8 @@ def _describe_tags(meta, candidates, min_confidence=0.35):
             status = "invalid"
         elif tag not in allowed:
             status = "blacklisted"
+        elif tag in excluded:
+            status = "excluded_from_post"
         elif tag in existing:
             status = "exists_in_post"
         elif tag in manual:
@@ -460,28 +467,63 @@ def _describe_tags(meta, candidates, min_confidence=0.35):
         rows.append({"tag": tag, "is_danbooru": tag in categories, "top_group": group,
                      "auto_sub_category": auto_by_tag.get(tag) if group == "general" else None,
                      "current_override": overrides.get(tag) if group == "general" else None,
-                     "confidence": confidence, "status": status})
+                     "confidence": confidence, "status": status,
+                     "is_original": tag in existing, "is_manual": tag in manual,
+                     "is_excluded": tag in excluded})
     return rows
 
 
-def parse_tags(pid, text="", min_confidence=0.35, include_existing=False, single=False):
+def _preview_meta(pid, fresh=False):
+    """Read authoritative post data without creating or modifying history."""
+    from . import danbooru_browser as db
+    pid = pid_of(pid)
+    post = db.get_post_detail(int(pid)) if fresh else db._get_post_cached(int(pid))
+    if not post or str(post.get("id")) != pid:
+        raise RuntimeError("Complete Danbooru post metadata unavailable")
+    groups, _ = db._classify_post_tags(post)
+    return {"id": int(pid), "post": dict(post, tag_string=" ".join(groups["all"])),
+            "classified": {k: list(groups.get(k, [])) for k in _GROUPS}, "use_count": 0}
+
+
+def editor_state(pid, text="", min_confidence=0.35, include_existing=False,
+                 single=False, source="paste", allow_unarchived=False):
+    from .user_tag_config import normalize_tag
+    if source not in ("paste", "danbooru"):
+        raise ValueError("Invalid tag source")
     if not isinstance(text, str) or len(text) > _MAX_PASTE:
         raise ValueError("Invalid paste text")
     threshold = float(min_confidence)
     if not 0 <= threshold <= 1:
         raise ValueError("Invalid confidence threshold")
+    # Fetch Danbooru outside the archive lock; preview only, never persist.
+    meta = read(pid)
+    if meta is None and not allow_unarchived:
+        raise FileNotFoundError("History post not found")
+    fetched = _preview_meta(pid, fresh=(source == "danbooru")) if meta is None or source == "danbooru" else None
     with _LOCK:
-        meta = read(pid)
-        if not meta:
+        archived = read(pid)
+        meta = archived if archived is not None else fetched
+        if meta is None:
             raise FileNotFoundError("History post not found")
-        candidates = [_parse_token(t, s) for t, s in ([(text, None)] if single else _tokens(text))]
+        if source == "danbooru":
+            candidates = [(normalize_tag(t), None) for t in fetched["classified"]["all"]]
+        else:
+            candidates = [_parse_token(t, score) for t, score in ([(text, None)] if single else _tokens(text))]
         if include_existing:
-            candidates = [(t, None) for t in (meta.get("post") or {}).get("tag_string", "").split()] + [
-                (t, None) for t in meta.get("manual_tags", [])] + candidates
-        return _describe_tags(meta, candidates, threshold)
+            originals = (meta.get("post") or {}).get("tag_string", "").split()
+            candidates = [(normalize_tag(t), None) for t in
+                          originals + meta.get("manual_tags", []) + meta.get("excluded_tags", [])] + candidates
+        item = _list_entry(meta)
+        item["archived"] = archived is not None
+        return {"item": item, "tags": _describe_tags(meta, candidates, threshold)}
 
 
-def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_revision=None):
+def parse_tags(pid, text="", min_confidence=0.35, include_existing=False, single=False):
+    return editor_state(pid, text, min_confidence, include_existing, single)["tags"]
+
+
+def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_revision=None,
+                excluded_tags=None, create_archive=False):
     from . import user_tag_config as cfg
     if mode not in ("upsert", "replace", "remove"):
         raise ValueError("Invalid manual tag update mode")
@@ -493,6 +535,19 @@ def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_r
         overrides = {}
     if not isinstance(overrides, dict) or len(overrides) > 2000:
         raise ValueError("Invalid override map")
+    if excluded_tags is not None and (not isinstance(excluded_tags, list) or
+            len(excluded_tags) > _MAX_EXCLUDED_TAGS or not all(isinstance(t, str) for t in excluded_tags)):
+        raise ValueError("Invalid excluded tag list")
+    # A user may edit an unused post, but preview is read-only. Only an
+    # explicit save creates the NAS archive; do not fabricate a usage event.
+    created = False
+    if create_archive:
+        with _LOCK:
+            if read(pid) is None:
+                if expected_revision not in (None, 0):
+                    raise RuntimeError("History tags changed; reload before saving")
+                prepare(pid)
+                created = True
     with _LOCK, cfg.LOCK:
         meta = read(pid)
         if not meta:
@@ -501,18 +556,27 @@ def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_r
         if expected_revision is not None and expected_revision != revision:
             raise RuntimeError("History tags changed; reload before saving")
         old = list(meta.get("manual_tags", []))
+        old_excluded = list(meta.get("excluded_tags", []))
+        original = {cfg.normalize_tag(t) for t in (meta.get("post") or {}).get("tag_string", "").split()}
+        exclusions = old_excluded if excluded_tags is None else list(dict.fromkeys(cfg.normalize_tag(t) for t in excluded_tags))
+        if any(not t or t not in original and t not in old_excluded for t in exclusions):
+            raise ValueError("Excluded tag must belong to the archived original; reload if Danbooru tags changed")
         names = list(dict.fromkeys(cfg.normalize_tag(t) for t in manual_tags))
         rows = _describe_tags(meta, [(t, None) for t in names])
         if mode == "remove":
             result = [t for t in old if t not in names]
         else:
-            if any(r["status"] not in ("ok", "exists_in_post", "exists_in_manual") and r["tag"] not in old for r in rows):
+            if any(r["status"] not in ("ok", "exists_in_post", "exists_in_manual", "excluded_from_post") and r["tag"] not in old for r in rows):
                 raise ValueError("Invalid or blacklisted manual tag")
-            additions = [r["tag"] for r in rows if r["status"] in ("ok", "exists_in_manual") or r["tag"] in old]
+            additions = [r["tag"] for r in rows if r["status"] in ("ok", "exists_in_manual") or r["tag"] in old
+                         or (r["status"] == "excluded_from_post" and r["tag"] not in original and r["tag"] not in exclusions)]
             result = list(dict.fromkeys((old if mode == "upsert" else []) + additions))
         if len(result) > _MAX_MANUAL_TAGS:
             raise ValueError("Maximum 200 manual tags")
-        allowed_tags = set(result) | {cfg.normalize_tag(t) for t in (meta.get("post") or {}).get("tag_string", "").split()}
+        # An original exclusion overrides both sources even when a once-manual
+        # tag later appeared in an authoritative Danbooru refresh.
+        result = [t for t in result if t not in exclusions]
+        allowed_tags = (set(result) | original) - set(exclusions)
         changes = {}
         override_rows = {r["tag"]: r for r in _describe_tags(meta,
             [(cfg.normalize_tag(t), None) for t in overrides])} if overrides else {}
@@ -529,8 +593,9 @@ def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_r
             changes[key] = category
         if changes:
             cfg.update_mappings(changes)
-        if result != old or changes:
+        if result != old or exclusions != old_excluded or changes or created:
             meta["manual_tags"] = result
+            meta["excluded_tags"] = exclusions
             meta["manual_revision"] = revision + 1
             meta["manual_updated_at"] = now()
             _save(meta)
@@ -602,6 +667,12 @@ def archived_result(pid, entry, skip_image=False):
     return db._tensor_from_image_bytes(path.read_bytes()), groups
 
 
+def _visible_entry(meta):
+    # Zero-use archives saved explicitly in the editor are visible; abandoned
+    # preparations and soft-deleted history remain hidden.
+    return bool(meta.get("use_count") or (meta.get("manual_revision") and not meta.get("deleted_at")))
+
+
 def _list_entry(meta):
     post = meta.get("post") or {}
     files = meta.get("files") or {}
@@ -610,6 +681,9 @@ def _list_entry(meta):
             "preview_url": post.get("preview_file_url", ""),
             "classified": merged_groups(meta), "manual_tags": list(meta.get("manual_tags", [])),
             "manual_revision": meta.get("manual_revision", 0),
+            "excluded_tags": list(meta.get("excluded_tags", [])),
+            "manual_updated_at": meta.get("manual_updated_at"),
+            "visible": _visible_entry(meta), "archived": True,
             "first_used": meta.get("first_used"), "last_used": meta.get("last_used"),
             "use_count": meta.get("use_count", 0),
             "original_saved": _valid_file(meta["id"], files.get("original"))}
@@ -624,13 +698,12 @@ def list_entries(query=""):
         if not directory.is_dir() or directory.is_symlink() or not directory.name.isdigit():
             continue
         meta = read(directory.name)
-        if not meta or not meta.get("use_count"):
+        if not meta or not _visible_entry(meta):
             continue
-        post = meta.get("post") or {}
-        haystack = (str(meta["id"]) + " " + post.get("tag_string", "") + " " +
-                    " ".join(meta.get("manual_tags", []))).casefold()
+        item = _list_entry(meta)
+        haystack = (str(meta["id"]) + " " + " ".join(item["classified"]["all"])).casefold()
         if all(t in haystack for t in terms):
-            out.append(_list_entry(meta))
+            out.append(item)
     return sorted(out, key=lambda m: m.get("last_used") or "", reverse=True)
 
 
@@ -692,6 +765,18 @@ def register_routes(routes):
         query = request.query.get("q", "")
         return web.json_response({"items": await asyncio.to_thread(list_entries, query)})
 
+    @routes.get("/danbooru_anima/history/{pid}")
+    async def history_detail(request):
+        try:
+            pid = pid_of(request.match_info["pid"])
+            meta = await asyncio.to_thread(read, pid)
+            if meta is None:
+                return web.json_response({"success": False, "error": "History post not found"}, status=404)
+            item = await asyncio.to_thread(_list_entry, meta)
+            return web.json_response({"success": True, "item": item})
+        except (ValueError, TypeError):
+            return web.json_response({"success": False, "error": "Invalid post ID"}, status=400)
+
     @routes.get("/danbooru_anima/history/{pid}/{kind}")
     async def history_image(request):
         try:
@@ -733,13 +818,15 @@ def register_routes(routes):
 
     @routes.post("/danbooru_anima/history/{pid}/parse_tags")
     async def history_parse_tags(request):
-        return await edit_request(request, lambda pid, b: {"tags": parse_tags(
-            pid, b.get("text", ""), b.get("min_confidence", 0.35), b.get("include_existing", False), b.get("single", False))})
+        return await edit_request(request, lambda pid, b: editor_state(
+            pid, b.get("text", ""), b.get("min_confidence", 0.35), b.get("include_existing", False),
+            b.get("single", False), b.get("source", "paste"), b.get("allow_unarchived") is True))
 
     @routes.post("/danbooru_anima/history/{pid}/tags")
     async def history_tags(request):
         return await edit_request(request, lambda pid, b: {"item": update_tags(
-            pid, b.get("manual_tags"), b.get("overrides"), b.get("mode", "upsert"), b.get("expected_revision"))})
+            pid, b.get("manual_tags"), b.get("overrides"), b.get("mode", "upsert"), b.get("expected_revision"),
+            b.get("excluded_tags"), b.get("create_archive") is True)})
 
     @routes.post("/danbooru_anima/history/{pid}/remove")
     async def history_remove(request):

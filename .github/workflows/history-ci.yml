@@ -31,6 +31,9 @@ jobs:
           bash .github/ci-offline.sh python tests/test_default_mapping_sync.py
           bash .github/ci-offline.sh python tests/test_spc_tags.py
 
-      - name: Preset list UI contract (offline)
-        run: node --test tests/test_preset_lists.cjs
+      - name: History editor and preset UI contracts (offline)
+        run: |
+          node --input-type=module --check < js/danbooru_browser.js
+          node --input-type=module --check < js/history_tag_editor.js
+          node --test tests/test_preset_lists.cjs tests/test_history_tag_editor.cjs
 

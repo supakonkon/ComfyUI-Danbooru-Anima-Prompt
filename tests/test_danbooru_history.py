@@ -45,6 +45,7 @@ class ArchiveTests(unittest.TestCase):
                      "large_file_url": "https://cdn.donmai.us/ref.png"}
         db = types.ModuleType("archive_test_pkg.danbooru_browser")
         db._get_post_cached = lambda pid: self.post
+        db.get_post_detail = lambda pid: self.post
         db._post_from_selection = lambda hint,pid: None
         db.get_tag_categories_batch = lambda tags: {}
         db.classify_tags = lambda tags, categories: {k:list(tags) if k=="all" else [] for k in h._GROUPS}
@@ -212,6 +213,74 @@ class ArchiveTests(unittest.TestCase):
         h.prepare_prompt({"only":p["classifier"]})
         self.assertEqual(json.loads(p["classifier"]["inputs"]["_user_mappings"])["mappings"],
                          {"manual_phrase":"pose"})
+
+    def test_editor_preview_does_not_archive_and_zero_use_save_is_visible(self):
+        preview = h.editor_state(123, include_existing=True, allow_unarchived=True)
+        self.assertFalse(preview["item"]["archived"])
+        self.assertIsNone(h.read(123))
+        self.assertFalse((self.root / "123").exists())
+        tags = h.editor_state(123, "long_hair, smile", allow_unarchived=True)
+        self.assertEqual({r["tag"] for r in tags["tags"]}, {"long_hair", "smile"})
+        self.assertIsNone(h.read(123))
+        item = h.update_tags(123, ["long_hair"], mode="replace", expected_revision=0,
+                             excluded_tags=["test"], create_archive=True)
+        self.assertTrue(item["archived"])
+        self.assertTrue(item["visible"])
+        self.assertEqual(item["use_count"], 0)
+        self.assertEqual(h.read(123)["events"], [])
+        self.assertEqual(h.list_entries()[0]["id"], 123)
+        self.assertEqual(h.list_entries("test"), [])
+        self.assertEqual(h.list_entries("long_hair")[0]["id"], 123)
+        self.assertTrue(h.remove_history(123))
+        self.assertEqual(h.list_entries(), [])
+        self.assertEqual(h.read(123)["manual_tags"], ["long_hair"])
+        self.assertEqual(h.read(123)["excluded_tags"], ["test"])
+        h.record(["123"], "modal:used", "2099-01-01T00:00:00+00:00")
+        self.assertEqual(h.list_entries()[0]["use_count"], 1)
+
+    def test_original_exclusion_restore_and_modal_snapshot(self):
+        before = h.prepare(123)
+        h.record(["123"], "job:used")
+        saved = h.update_tags(123, ["long_hair"], excluded_tags=["1girl", "test"])
+        self.assertEqual(saved["tags"], before["post"]["tag_string"])
+        self.assertEqual(h.read(123)["post"], before["post"])
+        self.assertEqual(h.read(123)["classified"], before["classified"])
+        self.assertEqual(saved["excluded_tags"], ["1girl", "test"])
+        self.assertEqual(saved["classified"]["all"], ["long_hair"])
+        self.assertEqual(h.list_entries("1girl"), [])
+        rows = {r["tag"]:r for r in h.editor_state(123, include_existing=True)["tags"]}
+        self.assertTrue(rows["1girl"]["is_original"])
+        self.assertTrue(rows["1girl"]["is_excluded"])
+        self.assertEqual(rows["1girl"]["status"], "excluded_from_post")
+        # Even if the authoritative source is fetched again, local exclusions
+        # survive; Modal receives effective, not raw, tags.
+        p = self.prompt()
+        h.prepare_prompt(p)
+        archive = json.loads(p["87"]["inputs"]["selection_data"])["_archive"]["123"]
+        self.assertEqual(archive["groups"]["all"], ["long_hair"])
+        self.assertEqual(h.read(123)["post"]["tag_string"], "1girl test")
+        self.assertEqual(h.read(123)["excluded_tags"], ["1girl", "test"])
+        with self.assertRaises(ValueError):
+            h.update_tags(123, excluded_tags=["not_an_original"])
+        with self.assertRaises(RuntimeError):
+            h.update_tags(123, excluded_tags=[], expected_revision=0)
+        restored = h.update_tags(123, manual_tags=[], mode="replace", excluded_tags=["test"],
+                                 expected_revision=saved["manual_revision"])
+        self.assertEqual(restored["classified"]["all"], ["1girl"])
+        self.assertEqual(restored["manual_tags"], [])
+        self.assertEqual(restored["excluded_tags"], ["test"])
+        self.assertEqual(restored["tags"], "1girl test")
+        self.assertNotEqual(restored["manual_revision"],saved["manual_revision"])
+
+    def test_danbooru_candidate_refresh_is_read_only(self):
+        h.prepare(123)
+        before = h.read(123)
+        self.post = dict(self.post, tag_string="1girl smile")
+        data = h.editor_state(123, source="danbooru")
+        self.assertEqual({r["tag"] for r in data["tags"]},{"1girl","smile"})
+        self.assertEqual(h.read(123), before)
+        self.assertNotIn("smile",h.read(123)["post"]["tag_string"])
+        self.assertNotIn("smile",h.read(123).get("manual_tags",[]))
 
 if __name__ == "__main__":
     unittest.main()

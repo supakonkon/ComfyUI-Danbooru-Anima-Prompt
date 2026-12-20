@@ -1255,12 +1255,15 @@ def register_routes():
 
             groups, category_map = await asyncio.to_thread(_classify_post_tags, post)
             tags = groups["all"]
-            print(f"[DanbooruAnima] 投稿 {post_id}: タグ {len(tags)} 件")
+            # Keep post.tags authoritative for postSnap; the display groups
+            # reflect local edits for a post reached through ordinary search.
+            groups = history.merged_groups(history.read(post_id) or {}, groups)
+            print(f"[DanbooruAnima] 投稿 {post_id}: タグ {len(groups['all'])} 件")
 
             # 中文翻译
             _ensure_cn_index()
             translations = {}
-            for t in tags:
+            for t in groups["all"]:
                 if _EN_TO_CN:
                     cn = _EN_TO_CN.get(t)
                     if cn:
