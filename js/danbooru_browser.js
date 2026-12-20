@@ -5,7 +5,7 @@ import "./00_anima_queue_snapshot.js?v=4";
 import "./00_anima_theme.js";
 import "./00_anima_fav_grid.js";
 import "./anima_collapse_outputs.js";
-import { openHistoryTagEditor as openHistoryTagEditorPanel } from "./history_tag_editor.js";
+import { openHistoryTagEditor as openHistoryTagEditorPanel } from "./history_tag_editor.js?v=3";
 // 模块级变量，跟踪事件监听器引用，避免 onNodeCreated 重复添加
 let _pageKeyHandlerInstalled = false;
 // 全局翻译缓存（跨节点共享，避免作用域问题）
@@ -1118,7 +1118,7 @@ app.registerExtension({
                     multi_merge_series: _multiMerge.series,
                     multi_merge_artist: _multiMerge.artist,
                     multi_merge_general: _multiMerge.general,
-                    original_resolution: _origResCheck ? _origResCheck.checked : false,
+                    original_resolution: _origResCheck ? _origResCheck.checked : (()=>{try{return JSON.parse(nodeSettingsWidget?.value||"{}").original_resolution??true;}catch{return true;}})(),
                     queue_each_enabled: !!_queueEach,
                     multi_select_enabled: !!_multiEnabled && !_queueEach,
                     tag_fusion_enabled: _tagFusionEnabled || false,
@@ -3916,7 +3916,8 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             const historySort = $el("select", {style:{padding:"5px 8px",color:"#e0e0e0",background:"var(--anima-bg-deep)",border:"1px solid var(--anima-line)",borderRadius:"4px"}});
             historySort.innerHTML = '<option value="latest">最新使用順</option><option value="count">使用回数順</option><option value="edited">最新タグ編集順</option>';
             historySort.value = "latest";
-            historyControls.append(historyTitle, historyQuery, historySort);
+            const repairHistoryBtn = $el("button",{type:"button",textContent:"原本不足を修復",title:"履歴の原画像を再取得（使用回数・タグは変更しません）",style:{padding:"5px 9px",whiteSpace:"nowrap"}});
+            historyControls.append(historyTitle, historyQuery, historySort, repairHistoryBtn);
             container.appendChild(historyControls);
             container.appendChild(gridContainer);
 
@@ -4011,7 +4012,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 try {
                     const ns = JSON.parse(nodeSettingsWidget?.value || "{}");
                     // 恢复多选、原图
-                    orCheck.checked = ns.original_resolution ?? false;
+                    orCheck.checked = ns.original_resolution ?? true;
                 } catch {}
                 fetch('/danbooru_anima/settings').then(r => r.json()).then(d => {
                     if (d.success) {
@@ -4978,14 +4979,18 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     }
                     card.append(img, scoreBadge, multiCb, rb, actRow);
                     if (post._archiveHistory) {
-                        const meta = $el("div",{className:"db-history-meta",style:{padding:"5px 7px",minHeight:"42px",boxSizing:"border-box",background:"var(--anima-bg-deep)",color:"#f1f5f9",lineHeight:"1.35",overflowWrap:"anywhere"}});
+                        const meta = $el("div",{className:"db-history-meta",style:{padding:"5px 7px",minHeight:"57px",boxSizing:"border-box",background:"var(--anima-bg-deep)",color:"#f1f5f9",lineHeight:"1.35",overflowWrap:"anywhere"}});
                         meta.append(
                             $el("div",{textContent:"使用 "+(Number(post.use_count)||0)+"回 · #"+post.id+(post.manual_tags?.length?" · +"+post.manual_tags.length+" tags":""),style:{fontSize:"14px",fontWeight:"bold",color:"#fbbf24"}}),
                             $el("div",{textContent:post.use_count ? "最新 "+_historyTimeLabel(post.last_used) : "未使用 · タグ編集済み",style:{fontSize:"12px",color:"#e2e8f0"}})
                         );
-                        if (!post.original_saved) meta.title = "原本なし（保存済み参照画像を使用）";
+                        const originalLabel = post.original_saved
+                            ? "原本 "+(post.original_width||"?")+" × "+(post.original_height||"?")
+                            : post.original_status==="video" ? "動画・静止画参照" : "原本未取得";
+                        meta.append($el("div",{textContent:originalLabel,style:{fontSize:"11px",color:post.original_saved?"#a7e5c8":"#e8c58b"}}));
+                        if (!post.original_saved) meta.title = "原本未取得（履歴の原本不足を修復から再取得可能）";
                         card.append(meta);
-                        actRow.style.bottom = "42px";
+                        actRow.style.bottom = "57px";
                     }
                     if (videoBadge) card.append(videoBadge);
                     // 恢复融合角标（翻页/无限加载后保持选中显示）
@@ -5319,6 +5324,44 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 jumpInput.max = String(total);
                 jumpInput.placeholder = "1-"+total;
                 jumpBtn.disabled = false;
+                updateRepairButton();
+            };
+
+            let repairingHistory = false;
+            const missingOriginals = () => _historyRows.filter(p=>!p.original_saved&&p.original_status!=="video");
+            function updateRepairButton(){
+                const count=missingOriginals().length;
+                repairHistoryBtn.disabled=repairingHistory||!count;
+                if(!repairingHistory)repairHistoryBtn.textContent="原本不足を修復"+(count?" ("+count+")":"");
+            }
+            repairHistoryBtn.onclick=async()=>{
+                if(repairingHistory||!_historyMode)return;
+                const pending=missingOriginals();
+                if(!pending.length||!window.confirm("履歴 "+pending.length+" 件の原画像を再取得しますか？\n既存のタグ・使用回数は変更されません。"))return;
+                repairingHistory=true;updateRepairButton();
+                let ok=0,failed=[];
+                try{
+                    for(let i=0;i<pending.length;i++){
+                        if(!_historyMode)break;
+                        const post=pending[i];
+                        repairHistoryBtn.textContent="原本修復 "+(i+1)+"/"+pending.length;
+                        try{
+                            const r=await fetch("/danbooru_anima/history/"+Number(post.id)+"/repair_original",{
+                                method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+                            const data=await r.json();
+                            if(!r.ok||!data.success||!data.item?.original_saved)throw Error(data.error||"原本未取得");
+                            Object.assign(post,data.item,{_archiveHistory:true});
+                            const row=_historyRows.find(p=>Number(p.id)===Number(post.id));
+                            if(row&&row!==post)Object.assign(row,data.item);
+                            if(_lastArchiveImagePost&&Number(_lastArchiveImagePost.id)===Number(post.id))Object.assign(_lastArchiveImagePost,data.item);
+                            ok++;
+                        }catch(e){failed.push("#"+post.id+" "+e.message);}
+                    }
+                }finally{
+                    repairingHistory=false;updateRepairButton();
+                    if(_historyMode){showHistoryPage(_historyPage,true);pageInfo.textContent="原本修復: "+ok+" 件成功・"+failed.length+" 件失敗";
+                        pageInfo.title=failed.join("\n");}
+                }
             };
 
             // Both the image-information toolbar and the history-card shortcut
@@ -5340,10 +5383,21 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 };
                 const archived=post._archiveHistory ? post :
                     (_lastArchiveImagePost&&Number(_lastArchiveImagePost.id)===pid?_lastArchiveImagePost:null);
-                const url=post.sample_url||post.preview_url||post.large_url||post.file_url||"";
-                const imageUrl=archived?_historyImageUrl(archived,"thumb"):(url?_dbImageSource(url):"");
-                const handle=openHistoryTagEditorPanel({post,imageUrl,
-                    labelFor:(tag,cn)=>animaTagLabel(tag,cn||_globalTagTranslations[tag]||""),
+                const imageSources=item=>{
+                    const saved=item?.archived===true||item?._archiveHistory?item:archived;
+                    if(saved)return [
+                        ...(saved.original_saved?[{url:_historyImageUrl(saved,"original"),label:"原本"}]:[]),
+                        {url:_historyImageUrl(saved,"reference"),label:saved.original_status==="video"?"動画の参照画像":"参照画像（原本未取得）"},
+                        {url:_historyImageUrl(saved,"thumb"),label:"縮小画像"}
+                    ];
+                    return [
+                        ...(!post.is_video&&post.file_url?[{url:_dbImageSource(post.file_url),label:"原画像"}]:[]),
+                        ...(post.large_url||post.sample_url||post.preview_url?[{url:_dbImageSource(post.large_url||post.sample_url||post.preview_url),label:"参照画像"}]:[])
+                    ];
+                };
+                const fusionSlots=_tagFusionEnabled?[1,2,3].filter(slot=>[..._fusionSlots[slot]].some(id=>Number(id)===pid)):[];
+                const handle=openHistoryTagEditorPanel({post,imageSources,fusionSlots,
+                    translationFor:(tag,cn)=>animaTagTranslation(tag,cn||tagTranslations[tag]||_globalTagTranslations[tag]||""),
                     request,lookup,onSaved:(saved,overrides)=>{
                     const item={...saved,_archiveHistory:true};
                     if(post._archiveHistory)Object.assign(post,item);
@@ -5442,6 +5496,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 historyBtn.title = "通常検索へ戻る";
                 historyBtn.style.background = "var(--anima-line)";
                 historyControls.style.display = "flex";
+                repairHistoryBtn.disabled = true;
                 historySort.value = "latest";
                 historyQuery.value = "";
                 gridContainer.style.gridTemplateColumns = "repeat(auto-fill, minmax(min(220px, 100%), 1fr))";

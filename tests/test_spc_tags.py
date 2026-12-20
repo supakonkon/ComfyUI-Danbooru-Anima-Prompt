@@ -68,7 +68,7 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
     def setUp(self):
         import ast
         import threading
-        from spc_test_package import user_tag_config
+        from spc_test_package import user_tag_config, danbooru_history
 
         source = ROOT / "py/danbooru_browser.py"
         parsed = ast.parse(source.read_text(encoding="utf-8"))
@@ -103,7 +103,8 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
         self.namespace = {
             "json": json,
             "history": types.SimpleNamespace(root=lambda: ROOT / "tests" / "unused_history",
-                read=lambda pid: {}, merged_groups=lambda meta, groups: groups),
+                read=lambda pid: {}, merged_groups=lambda meta, groups: groups,
+                FUSION_CATEGORIES=danbooru_history.FUSION_CATEGORIES),
             "user_config": user_tag_config,
             "load_settings": lambda: self.settings,
             "_load_tag_groups": classifier._load_tag_groups,

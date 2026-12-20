@@ -17,6 +17,13 @@ _LOCK = threading.RLock()
 _IMPORT_LOCK = threading.Lock()
 _PREFIX = "danbooru_history"
 _GROUPS = ("all", "quality_meta", "count", "character", "series", "artist", "general")
+# Named group keys exactly match the categorized ports; "all" is an aggregate,
+# not an exclusive fusion category. The editor and fusion execution share this.
+FUSION_CATEGORIES = {
+    "1": ("quality_meta", "count", "pose", "expression", "background", "other", "unclassified"),
+    "2": ("character", "series", "body_features", "clothing", "accessories", "unclassified"),
+    "3": ("artist",),
+}
 _MAX_BYTES = 64 * 1024 * 1024
 _EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
         "image/gif": "gif", "image/avif": "avif"}
@@ -111,7 +118,7 @@ def _blob(pid, kind, raw):
     sha = hashlib.sha256(raw).hexdigest()
     relative = _relative(pid, f"{kind}-{sha}.{_EXT[mime]}")
     path = archive_path(pid, relative)
-    if not path.exists():
+    if not path.exists() or path.stat().st_size != len(raw) or hashlib.sha256(path.read_bytes()).hexdigest() != sha:
         _atomic(path, raw)
     return {"path": relative, "sha256": sha, "width": width, "height": height,
             "mime": mime, "bytes": len(raw)}
@@ -119,9 +126,105 @@ def _blob(pid, kind, raw):
 
 def _valid_file(pid, data):
     try:
-        return bool(data and archive_path(pid, data["path"]).is_file())
+        if not data:
+            return False
+        path = archive_path(pid, data["path"])
+        return path.is_file() and (not isinstance(data.get("bytes"), int) or path.stat().st_size == data["bytes"])
     except (OSError, ValueError, KeyError, TypeError):
         return False
+
+
+
+def _original_url(post):
+    if post.get("file_url"):
+        return post["file_url"]
+    variants = (post.get("media_asset") or {}).get("variants") or []
+    return next((v.get("url") for v in variants if isinstance(v, dict)
+                 and v.get("type") == "original" and v.get("url")), None)
+
+
+def _video_post(post):
+    return post.get("file_ext") in ("mp4", "webm") or "ugoira" in post.get("tag_string", "").split()
+
+
+def _matches_original_dimensions(post, entry):
+    for key, dim in (("image_width", "width"), ("image_height", "height")):
+        expected = post.get(key) or (post.get("media_asset") or {}).get(dim)
+        if isinstance(expected, int) and expected > 0 and entry.get(dim) != expected:
+            return False
+    return True
+
+
+def _original_saved(meta):
+    entry = (meta.get("files") or {}).get("original")
+    post = meta.get("post") or {}
+    return (_valid_file(meta["id"], entry)
+            and _matches_original_dimensions(post, entry)
+            and (not _original_url(post) or entry.get("url") == _original_url(post)))
+
+
+def _save_original(pid, post, url, raw):
+    # CDN cache or an upstream response must not silently substitute a sample
+    # for the authoritative original. Danbooru publishes the original MD5.
+    digest = post.get("md5")
+    if isinstance(digest, str) and re.fullmatch(r"[a-fA-F0-9]{32}", digest):
+        if hashlib.md5(raw, usedforsecurity=False).hexdigest() != digest.lower():
+            raise ValueError("Original image checksum mismatch")
+    with Image.open(BytesIO(raw)) as im:
+        width, height = im.size
+    if not _matches_original_dimensions(post, {"width": width, "height": height}):
+        raise ValueError("Original image dimensions mismatch")
+    entry = _blob(pid, "original", raw)
+    entry["url"] = url
+    return entry
+
+
+def repair_original(pid):
+    """Repair just the image asset, without refreshing tags or usage events."""
+    from . import danbooru_browser as db, user_tag_config as cfg
+    pid = pid_of(pid)
+    with _LOCK:
+        meta = read(pid)
+        if not meta:
+            raise FileNotFoundError("History post not found")
+        if _original_saved(meta):
+            return _list_entry(meta)
+        post = dict(meta.get("post") or {})
+        if _video_post(post):
+            raise ValueError("Video originals are not raster images")
+        # First use the archived authoritative URL. If it is missing/stale,
+        # obtain verified metadata and update image identity fields only.
+        tried = set()
+        for fresh in (False, True):
+            if fresh:
+                try:
+                    detail = db.get_post_detail(int(pid))
+                    if not detail or str(detail.get("id")) != pid:
+                        continue
+                    for key in ("file_url", "file_ext", "md5", "image_width", "image_height", "media_asset"):
+                        if detail.get(key) is not None:
+                            post[key] = detail[key]
+                    if _video_post(post):
+                        break
+                except Exception:
+                    continue
+            url = _original_url(post)
+            if not url or url in tried:
+                continue
+            tried.add(url)
+            raw = _download(url)
+            if not raw:
+                continue
+            try:
+                entry = _save_original(pid, post, url, raw)
+            except (OSError, ValueError, SyntaxError):
+                continue
+            meta["post"] = post
+            meta.setdefault("files", {})["original"] = entry
+            _save(meta)
+            cfg.clear_browser_cache()
+            return _list_entry(meta)
+        raise RuntimeError(f"Danbooru #{pid}: original image unavailable; existing archive unchanged")
 
 
 def _download(url):
@@ -188,7 +291,7 @@ def prepare(pid, hint=None):
             if post is not None:
                 groups, _ = db._classify_post_tags(post)
                 current = dict(post, id=int(pid), tag_string=" ".join(groups["all"]))
-                for key in ("file_url", "large_file_url", "preview_file_url", "media_asset", "file_ext"):
+                for key in ("file_url", "large_file_url", "preview_file_url", "media_asset", "file_ext", "md5", "image_width", "image_height"):
                     if not current.get(key) and (old.get("post") or {}).get(key):
                         current[key] = old["post"][key]
                 meta["classified"] = {k: groups.get(k, []) for k in _GROUPS}
@@ -205,21 +308,26 @@ def prepare(pid, hint=None):
         tags = current.get("tag_string", "")
         meta["post"] = current
         urls = {
-            "original": [current.get("file_url")],
+            "original": [_original_url(current)],
             "reference": [current.get("large_file_url"), current.get("preview_file_url"),
                           current.get("file_url")],
         }
         variants = (current.get("media_asset") or {}).get("variants") or []
-        if current.get("file_ext") in ("mp4", "webm", "gif") or "ugoira" in tags:
+        if _video_post(current) or current.get("file_ext") == "gif":
             urls["reference"] = [v.get("url") for v in sorted(
                 (v for v in variants if isinstance(v, dict) and v.get("type") != "original"),
                 key=lambda v: -(v.get("width") or 0))] + urls["reference"]
+        # For video/ugoira, retain the largest decodable still reference.
+        # The archive's original slot is for raster originals only.
+        if _video_post(current):
+            urls["original"] = []
         fetched = {}
         for kind, candidates in urls.items():
             existing = meta["files"].get(kind)
             # The original URL is immutable by post hash; avoid a repeat download.
             first = next((u for u in candidates if u), None)
-            if _valid_file(pid, existing) and (not first or existing.get("url") == first):
+            if (_valid_file(pid, existing) and (not first or existing.get("url") == first)
+                    and (kind != "original" or _original_saved(meta))):
                 continue
             for url in dict.fromkeys(u for u in candidates if u):
                 raw = fetched.get(url)
@@ -231,7 +339,9 @@ def prepare(pid, hint=None):
                     continue
                 try:
                     prior = meta["files"].get("original") if kind == "reference" else None
-                    if _valid_file(pid, prior) and prior.get("sha256") == hashlib.sha256(raw).hexdigest():
+                    if kind == "original":
+                        entry = _save_original(pid, current, url, raw)
+                    elif _valid_file(pid, prior) and prior.get("sha256") == hashlib.sha256(raw).hexdigest():
                         entry = dict(prior)
                     else:
                         entry = _blob(pid, kind, raw)
@@ -468,6 +578,7 @@ def _describe_tags(meta, candidates, min_confidence=0.35):
                      "auto_sub_category": auto_by_tag.get(tag) if group == "general" else None,
                      "current_override": overrides.get(tag) if group == "general" else None,
                      "confidence": confidence, "status": status,
+                     "is_blacklisted": tag in tags and tag not in allowed,
                      "is_original": tag in existing, "is_manual": tag in manual,
                      "is_excluded": tag in excluded})
     return rows
@@ -515,7 +626,8 @@ def editor_state(pid, text="", min_confidence=0.35, include_existing=False,
                           originals + meta.get("manual_tags", []) + meta.get("excluded_tags", [])] + candidates
         item = _list_entry(meta)
         item["archived"] = archived is not None
-        return {"item": item, "tags": _describe_tags(meta, candidates, threshold)}
+        return {"item": item, "tags": _describe_tags(meta, candidates, threshold),
+                "fusion_categories": FUSION_CATEGORIES}
 
 
 def parse_tags(pid, text="", min_confidence=0.35, include_existing=False, single=False):
@@ -566,9 +678,9 @@ def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_r
         if mode == "remove":
             result = [t for t in old if t not in names]
         else:
-            if any(r["status"] not in ("ok", "exists_in_post", "exists_in_manual", "excluded_from_post") and r["tag"] not in old for r in rows):
-                raise ValueError("Invalid or blacklisted manual tag")
-            additions = [r["tag"] for r in rows if r["status"] in ("ok", "exists_in_manual") or r["tag"] in old
+            if any(r["status"] not in ("ok", "blacklisted", "exists_in_post", "exists_in_manual", "excluded_from_post") and r["tag"] not in old for r in rows):
+                raise ValueError("Invalid manual tag")
+            additions = [r["tag"] for r in rows if (r["status"] in ("ok", "exists_in_manual", "blacklisted") and r["tag"] not in original) or r["tag"] in old
                          or (r["status"] == "excluded_from_post" and r["tag"] not in original and r["tag"] not in exclusions)]
             result = list(dict.fromkeys((old if mode == "upsert" else []) + additions))
         if len(result) > _MAX_MANUAL_TAGS:
@@ -588,9 +700,18 @@ def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_r
             if category is not None and category not in cfg.CATEGORIES:
                 raise ValueError("Invalid subcategory")
             desc = override_rows.get(key, {})
-            if desc.get("top_group") != "general" or desc.get("status") in ("blacklisted", "invalid", "rating"):
+            if desc.get("top_group") != "general" or desc.get("status") in ("invalid", "rating"):
                 raise ValueError("Only eligible general tags may be overridden")
-            changes[key] = category
+            # Choosing the auto category removes a redundant user override.
+            changes[key] = None if category == desc.get("auto_sub_category") else category
+        # A newly registered uncategorized general tag belongs to other, not
+        # unclassified. Do not recreate a mapping explicitly reset later.
+        for row in rows:
+            key = row["tag"]
+            if (key in result and key not in old and key not in changes
+                    and row["top_group"] == "general" and row["auto_sub_category"] is None
+                    and row["current_override"] is None):
+                changes[key] = "other"
         if changes:
             cfg.update_mappings(changes)
         if result != old or exclusions != old_excluded or changes or created:
@@ -610,10 +731,31 @@ def selection_revision(selection_data, fusion="{}"):
             "selection_data": selection_data, "_tag_fusion": fusion}}}
         revisions = []
         for _, _, _, items in selected(prompt):
-            revisions.extend((pid, (read(pid) or {}).get("manual_revision", 0)) for pid in items)
+            for pid in items:
+                meta = read(pid) or {}
+                original = (meta.get("files") or {}).get("original") or {}
+                revisions.append((pid, meta.get("manual_revision", 0), original.get("sha256", "")))
         return sorted(revisions)
     except (TypeError, ValueError):
         return []
+
+
+def choose_image(meta, original_resolution=True, require_image=True):
+    """Keep the resolution switch; never silently downsample an original request."""
+    if not require_image:
+        return None
+    files = meta.get("files") or {}
+    post = meta.get("post") or {}
+    has_original = _original_saved(meta)
+    if original_resolution and not _video_post(post):
+        if not has_original:
+            raise RuntimeError(f"Danbooru #{meta['id']}: original image unavailable. Repair the history original or explicitly select sample resolution.")
+        return files["original"]
+    if _valid_file(meta["id"], files.get("reference")):
+        return files["reference"]
+    if has_original:
+        return files["original"]
+    raise RuntimeError(f"Danbooru #{meta['id']}: no recoverable image")
 
 
 def prepare_prompt(prompt):
@@ -632,11 +774,8 @@ def prepare_prompt(prompt):
             meta = prepare(pid, hint)
             pids.add(pid)
             candidates = meta["files"]
-            chosen = candidates.get("original") if settings.get("original_resolution") else candidates.get("reference")
-            if not _valid_file(pid, chosen):
-                chosen = candidates.get("reference") or candidates.get("original")
-            if not _valid_file(pid, chosen):
-                chosen = candidates.get("original")
+            chosen = choose_image(meta, settings.get("original_resolution", True),
+                                  require_image=data.get("image_connected", True))
             entry = {"groups": db.DanbooruBrowser._filter_groups(merged_groups(meta), db._get_blacklist_set()), "path": None}
             if data.get("image_connected", True):
                 entry["path"] = chosen["path"]
@@ -676,6 +815,7 @@ def _visible_entry(meta):
 def _list_entry(meta):
     post = meta.get("post") or {}
     files = meta.get("files") or {}
+    original_saved = _original_saved(meta)
     return {"id": meta["id"], "tags": post.get("tag_string", ""),
             "file_url": post.get("file_url", ""), "large_url": post.get("large_file_url", ""),
             "preview_url": post.get("preview_file_url", ""),
@@ -686,7 +826,10 @@ def _list_entry(meta):
             "visible": _visible_entry(meta), "archived": True,
             "first_used": meta.get("first_used"), "last_used": meta.get("last_used"),
             "use_count": meta.get("use_count", 0),
-            "original_saved": _valid_file(meta["id"], files.get("original"))}
+            "original_saved": original_saved,
+            "original_status": "saved" if original_saved else "video" if _video_post(post) else "missing",
+            "original_width": files.get("original", {}).get("width") if original_saved else None,
+            "original_height": files.get("original", {}).get("height") if original_saved else None}
 
 
 def list_entries(query=""):
@@ -827,6 +970,10 @@ def register_routes(routes):
         return await edit_request(request, lambda pid, b: {"item": update_tags(
             pid, b.get("manual_tags"), b.get("overrides"), b.get("mode", "upsert"), b.get("expected_revision"),
             b.get("excluded_tags"), b.get("create_archive") is True)})
+
+    @routes.post("/danbooru_anima/history/{pid}/repair_original")
+    async def history_repair_original(request):
+        return await edit_request(request, lambda pid, b: {"item": repair_original(pid)})
 
     @routes.post("/danbooru_anima/history/{pid}/remove")
     async def history_remove(request):

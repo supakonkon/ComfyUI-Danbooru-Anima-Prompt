@@ -1,442 +1,463 @@
-// History metadata editor. All mutations are draft-only until the save request.
-const GROUPS = {
-    quality_meta:"品質・メタ", count:"人数", character:"キャラクター",
-    series:"作品・シリーズ", artist:"絵師", general:"一般"
-};
-const CATEGORIES = {
-    body_features:"身体特徴", clothing:"服装", pose:"ポーズ", expression:"表情",
-    background:"背景", accessories:"アクセサリー", other:"その他"
-};
-const BLOCKED = new Set(["blacklisted", "rating", "invalid"]);
+// History editor: source data, local registration, classification and output
+// eligibility are separate. Only Save commits tag/mapping changes.
+export const GROUPS = ["quality_meta","count","character","series","artist","general"];
+export const CATEGORIES = ["body_features","clothing","pose","expression","background","accessories","other"];
+const INVALID = new Set(["rating","invalid"]);
 const normalized = value => String(value ?? "").normalize("NFKC").trim().toLowerCase()
-    .replace(/\\([()_])/g, "$1").replace(/\s+/g, "_");
-const sameSet = (a,b) => a.size === b.size && [...a].every(t => b.has(t));
+    .replace(/\\([()_])/g,"$1").replace(/\s+/g,"_");
+const sameSet = (a,b) => a.size===b.size && [...a].every(t=>b.has(t));
 
 export function createHistoryTagDraft(item, descriptions) {
-    const original = new Set((Array.isArray(item.tags) ? item.tags : String(item.tags||"").split(/\s+/))
-        .map(normalized).filter(Boolean));
-    const initialManual = new Set((item.manual_tags||[]).map(normalized));
-    const initialExcluded = new Set((item.excluded_tags||[]).map(normalized));
-    const manual = new Set(initialManual), excluded = new Set(initialExcluded);
-    const rows = new Map(), sources = new Map(), overrides = new Map();
-    const addSource = (tag, source) => {
-        if (!sources.has(tag)) sources.set(tag,new Set());
+    const original=new Set((Array.isArray(item.tags)?item.tags:String(item.tags||"").split(/\s+/)).map(normalized).filter(Boolean));
+    const initialManual=new Set((item.manual_tags||[]).map(normalized));
+    const initialExcluded=new Set((item.excluded_tags||[]).map(normalized));
+    const manual=new Set(initialManual), excluded=new Set(initialExcluded);
+    const rows=new Map(), sources=new Map(), overrides=new Map();
+    function addSource(tag, source) {
+        if(!sources.has(tag))sources.set(tag,new Set());
         sources.get(tag).add(source);
-    };
-    const merge = (incoming, source) => {
-        for (const row of incoming||[]) {
-            const tag = normalized(row.tag);
-            if (!tag) continue;
-            const prev = rows.get(tag);
-            // Original and already registered descriptions remain authoritative
-            // for category/status. Later sources can improve confidence.
-            if (!prev) rows.set(tag,{...row,tag});
-            else if (source !== "保存済み") {
-                if (prev.confidence != null && (row.confidence == null || row.confidence > prev.confidence))
-                    prev.confidence = row.confidence;
+    }
+    function merge(incoming, source) {
+        for(const row of incoming||[]){
+            const tag=normalized(row.tag);
+            if(!tag)continue;
+            const previous=rows.get(tag);
+            if(!previous)rows.set(tag,{...row,tag});
+            else if(source!=="保存済み"){
+                if(previous.confidence!=null&&(row.confidence==null||row.confidence>previous.confidence))
+                    previous.confidence=row.confidence;
+                // A fresh backend description can reflect a changed blacklist.
+                previous.is_blacklisted=row.is_blacklisted??(row.status==="blacklisted");
             }
             addSource(tag,source);
         }
-    };
+    }
     merge(descriptions,"保存済み");
-    const active = t => !excluded.has(t) && (original.has(t) || manual.has(t));
-    const activeTags = () => [...new Set([...original,...manual])].filter(active);
-    const canAdd = (t, threshold=0.35) => {
-        if (active(t)) return false;
-        if (original.has(t) || initialManual.has(t)) return true; // restore a prior local choice
-        const row=rows.get(t);
-        return !!row && !BLOCKED.has(row.status) && (row.confidence==null ||
-            row.confidence>=threshold && row.confidence<=1);
+    const active=t=>!excluded.has(t)&&(original.has(t)||manual.has(t));
+    const activeTags=()=>[...new Set([...original,...manual])].filter(active);
+    const allRegistered=()=>[...new Set([...original,...manual,...excluded])];
+    const canAdd=(tag, threshold=.35)=>{
+        if(active(tag))return false;
+        if(original.has(tag)||initialManual.has(tag)||excluded.has(tag))return true;
+        const row=rows.get(tag);
+        return !!row&&!INVALID.has(row.status)&&(row.confidence==null||
+            row.confidence>=threshold&&row.confidence<=1);
     };
-    const add = (t, threshold=0.35) => {
-        if (!canAdd(t,threshold)) return false;
-        const keepManual = !original.has(t) || initialManual.has(t);
-        if (keepManual && !manual.has(t) && manual.size>=200) return false;
-        excluded.delete(t);
-        if (keepManual) manual.add(t);
+    const add=(tag,threshold=.35)=>{
+        if(!canAdd(tag,threshold))return false;
+        const keepManual=!original.has(tag)||initialManual.has(tag);
+        if(keepManual&&!manual.has(tag)&&manual.size>=200)return false;
+        excluded.delete(tag);
+        if(keepManual)manual.add(tag);
         return true;
     };
-    const remove = t => {
-        if (!active(t)) return false;
-        if (original.has(t)) excluded.add(t);
-        manual.delete(t);
-        addSource(t,"復元");
+    const remove=tag=>{
+        if(!active(tag))return false;
+        if(original.has(tag))excluded.add(tag);
+        manual.delete(tag);
+        addSource(tag,"復元");
         return true;
     };
-    const canOverride = t => active(t) && rows.get(t)?.top_group==="general" && !BLOCKED.has(rows.get(t)?.status);
-    const setOverride = (tag, value) => {
-        if (!canOverride(tag) || (value!==null && !Object.hasOwn(CATEGORIES,value))) return false;
-        const initial=rows.get(tag)?.current_override||null;
-        if (value===initial) overrides.delete(tag);
-        else overrides.set(tag,value);
+    const canOverride=tag=>active(tag)&&rows.get(tag)?.top_group==="general"&&!INVALID.has(rows.get(tag)?.status);
+    const autoOther=tag=>manual.has(tag)&&!initialManual.has(tag)&&!original.has(tag)&&
+        rows.get(tag)?.top_group==="general"&&!rows.get(tag)?.auto_sub_category&&!rows.get(tag)?.current_override;
+    const setOverride=(tag,value)=>{
+        if(!canOverride(tag)||(value!==null&&!CATEGORIES.includes(value)))return false;
+        const row=rows.get(tag), initial=row.current_override||null;
+        // Matching the automatic classifier means no redundant JSON entry.
+        const desired=value===row.auto_sub_category?null:value;
+        if(desired===initial)overrides.delete(tag);
+        else overrides.set(tag,desired);
         return true;
     };
-    const getOverride = tag => overrides.has(tag) ? overrides.get(tag) : rows.get(tag)?.current_override||null;
-    const pendingOverrides = () => Object.fromEntries([...overrides].filter(([t])=>canOverride(t)));
-    const payload = () => ({
-        mode:"replace", expected_revision:item.manual_revision||0,
-        manual_tags:[...manual].filter(t=>!excluded.has(t)), excluded_tags:[...excluded],
-        overrides:pendingOverrides(), create_archive:item.archived===false
-    });
-    const dirty = () => !sameSet(manual,initialManual) || !sameSet(excluded,initialExcluded) ||
-        Object.keys(pendingOverrides()).length>0;
-    return {item,original,manual,excluded,rows,sources,merge,active,activeTags,canAdd,add,remove,
-        canOverride,setOverride,getOverride,payload,dirty};
+    const getOverride=tag=>overrides.has(tag)?overrides.get(tag):
+        rows.get(tag)?.current_override||(autoOther(tag)?"other":null);
+    const categoryFor=tag=>{
+        const row=rows.get(tag), top=row?.top_group||"general";
+        return top==="general"?(getOverride(tag)||row?.auto_sub_category||"unclassified"):top;
+    };
+    const isBlacklisted=tag=>!!(rows.get(tag)?.is_blacklisted??(rows.get(tag)?.status==="blacklisted"));
+    const pendingOverrides=()=>{
+        const result=Object.fromEntries([...overrides].filter(([t])=>canOverride(t)));
+        for(const t of activeTags())if(autoOther(t)&&!Object.hasOwn(result,t))result[t]="other";
+        return result;
+    };
+    const payload=()=>({mode:"replace",expected_revision:item.manual_revision||0,
+        manual_tags:[...manual].filter(t=>!excluded.has(t)),excluded_tags:[...excluded],
+        overrides:pendingOverrides(),create_archive:item.archived===false});
+    const dirty=()=>!sameSet(manual,initialManual)||!sameSet(excluded,initialExcluded)||Object.keys(pendingOverrides()).length>0;
+    return {item,original,manual,excluded,rows,sources,merge,active,activeTags,allRegistered,canAdd,add,remove,
+        canOverride,setOverride,getOverride,categoryFor,isBlacklisted,payload,dirty};
 }
 
-function installStyle() {
-    if (document.getElementById("db-history-editor-style")) return;
-    const style=document.createElement("style");
-    style.id="db-history-editor-style";
+export function unusedReason(draft,tag,enabledCategories=null){
+    if(draft.excluded.has(tag))return "Excluded";
+    if(draft.isBlacklisted(tag))return "Blacklist";
+    const key=draft.categoryFor(tag);
+    if(key==="unclassified")return "未分類";
+    if(enabledCategories&&!enabledCategories.has(key))return "未使用";
+    return "";
+}
+
+const PREFERENCES="anima.historyTagEditor.display.v2";
+const readPreferences=()=>{
+    try{
+        const stored=JSON.parse(localStorage.getItem(PREFERENCES)||"{}");
+        return {japanese:stored.japanese!==false,category:stored.category!==false,hideUnused:stored.hideUnused!==false};
+    }catch{return {japanese:true,category:true,hideUnused:true};}
+};
+function installStyle(){
+    if(document.getElementById("db-history-editor-style"))return;
+    const style=document.createElement("style");style.id="db-history-editor-style";
     style.textContent=`
 .db-he-panel{position:fixed!important;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10030;
- width:min(1120px,calc(100vw - 32px));height:min(790px,calc(100dvh - 40px));max-height:calc(100vh - 32px);
- display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;
+ width:calc(100vw - 24px);height:calc(100dvh - 24px);max-height:calc(100vh - 24px);
+ display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;outline:none;text-shadow:none;
  color:var(--anima-ink-strong,#edf3fb);background:var(--anima-bg-deep,#141c2a);
- border:1px solid var(--anima-line,#455369);border-radius:14px;box-shadow:0 16px 64px #000b;
- font:14px/1.45 system-ui,sans-serif;outline:none;text-shadow:none}
+ border:1px solid var(--anima-line,#455369);border-radius:12px;box-shadow:0 16px 64px #000b;
+ font:14px/1.45 system-ui,sans-serif}
 .db-he-panel *{box-sizing:border-box}
-.db-he-header{flex:none;display:flex;align-items:center;gap:12px;padding:12px 17px;cursor:move;
+.db-he-header{flex:none;display:flex;align-items:center;gap:12px;padding:10px 16px;cursor:move;
  border-bottom:1px solid var(--anima-line,#455369);background:var(--anima-well,#1e293a)}
-.db-he-thumb{height:62px;width:62px;flex:none;object-fit:contain;background:#080e19;border-radius:7px}
-.db-he-headtext{flex:1;min-width:0}
-.db-he-title{font-size:19px;font-weight:700;line-height:1.25;margin:0 0 3px}
-.db-he-subtitle,.db-he-note{color:var(--anima-mute,#aab8cf);font-size:12px}
-.db-he-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0;flex:1;overflow:hidden}
-.db-he-side{display:flex;flex-direction:column;min-width:0;min-height:0;padding:15px;gap:10px}
-.db-he-side+.db-he-side{border-left:1px solid var(--anima-line,#455369)}
-.db-he-sectionhead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.db-he-headtext{flex:1;min-width:0}.db-he-title{font-size:19px;font-weight:700;line-height:1.25;margin:0 0 3px}
+.db-he-subtitle,.db-he-note,.db-he-count{color:var(--anima-mute,#aab8cf);font-size:12px}
+.db-he-options{display:flex;align-items:center;gap:16px;flex-wrap:wrap;flex:none;padding:8px 16px;border-bottom:1px solid var(--anima-line,#455369)}
+.db-he-options label{display:flex;align-items:center;gap:5px;cursor:pointer;font-size:13px}
+.db-he-options input{accent-color:var(--anima-accent-soft,#6bc9aa);margin:0}
+.db-he-body{display:grid;grid-template-columns:minmax(0,var(--he-left,55fr)) 8px minmax(0,var(--he-right,45fr));min-height:0;flex:1;overflow:hidden}
+.db-he-right{display:grid;grid-template-rows:minmax(0,var(--he-candidates,60fr)) 8px minmax(0,var(--he-preview,40fr));min-height:0;min-width:0;overflow:hidden}
+.db-he-split{background:var(--anima-line,#455369);opacity:.6;cursor:col-resize;touch-action:none;outline:none}
+.db-he-split.horizontal{cursor:row-resize}.db-he-split:hover,.db-he-split:focus-visible{background:#71b7f5;opacity:1}
+.db-he-side{display:flex;flex-direction:column;min-width:0;min-height:0;padding:12px 15px;gap:8px;overflow:hidden}
+.db-he-sectionhead{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}
 .db-he-sectionhead h3{margin:0;font:700 15px/1.4 system-ui,sans-serif}
-.db-he-count{font-size:12px;color:var(--anima-mute,#aab8cf)}
 .db-he-scroll{min-height:0;flex:1;overflow:auto;padding:3px 4px 8px 0;scrollbar-gutter:stable}
-.db-he-group{margin:0 0 15px}
-.db-he-group-title{font-size:12px;color:var(--anima-mute,#aab8cf);margin:0 0 6px;font-weight:700}
+.db-he-group{margin:0 0 14px}.db-he-group-title{font-size:12px;color:var(--anima-mute,#aab8cf);margin:0 0 6px;font-weight:700}
+.db-he-group.unused .db-he-group-title{color:#a3aab5}
+.db-he-general-title{font-size:13px;color:var(--anima-ink-strong,#edf3fb);border-top:1px solid var(--anima-line,#455369);padding-top:9px}
 .db-he-chips{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px}
 .db-he-chip{display:inline-flex;max-width:100%;align-items:center;gap:0;border:1px solid var(--anima-line,#455369);
- border-radius:7px;background:var(--anima-well,#1e293a);overflow:hidden;color:var(--anima-ink-strong,#e7eef9)}
-.db-he-chip.manual{border-color:var(--anima-accent-soft,#6bc9aa);background:color-mix(in srgb,var(--anima-accent-soft,#6bc9aa) 11%,var(--anima-well,#1e293a))}
-.db-he-chip.candidate{border-color:color-mix(in srgb,var(--anima-accent-sky,#71b7f5) 55%,var(--anima-line,#455369))}
-.db-he-chip.restore{border-style:dashed}
+ border-radius:6px;background:var(--anima-well,#1e293a);overflow:hidden;color:var(--anima-ink-strong,#e7eef9)}
+.db-he-chip.manual{border-color:var(--anima-accent-soft,#6bc9aa);background:color-mix(in srgb,var(--anima-accent-soft,#6bc9aa) 10%,var(--anima-well,#1e293a))}
+.db-he-chip.candidate{border-color:color-mix(in srgb,var(--anima-accent-sky,#71b7f5) 45%,var(--anima-line,#455369))}
+.db-he-chip.restore{border-style:dashed}.db-he-chip.unused,.db-he-chip.blacklisted{color:#b8bec8;background:rgba(145,151,162,.08);border-color:#606875}
 .db-he-chip button,.db-he-chip .db-he-taglabel{font:inherit;font-size:12px;line-height:1.45;color:inherit;text-align:left;
- border:0;background:transparent;min-width:0;padding:6px 8px;margin:0;overflow-wrap:anywhere}
-.db-he-chip button{cursor:pointer}
-.db-he-chip button:hover:not(:disabled){background:rgba(120,155,195,.20)}
+ border:0;background:transparent;min-width:0;padding:5px 7px;margin:0;overflow-wrap:anywhere}
+.db-he-chip button{cursor:pointer}.db-he-chip button:hover:not(:disabled){background:rgba(120,155,195,.20)}
 .db-he-chip button:focus-visible,.db-he-btn:focus-visible{outline:2px solid var(--anima-accent-sky,#71b7f5);outline-offset:-2px}
 .db-he-chip button:disabled{opacity:.5;cursor:default}
-.db-he-chip .db-he-remove{border-left:1px solid var(--anima-line,#455369);flex:none;padding:6px 8px;color:#f6a5a5;font-weight:bold}
+.db-he-chip .db-he-remove{border-left:1px solid var(--anima-line,#455369);flex:none;padding:5px 7px;color:#f6a5a5;font-weight:bold}
 .db-he-chip .db-he-remove:hover{background:#682d36}
 .db-he-chip .db-he-plus{color:var(--anima-accent-soft,#79dbbb);font-weight:bold;margin-right:4px}
+.db-he-blacklist{color:#ffc2a8;font-size:10px;font-weight:650;margin-left:5px;white-space:nowrap}
+.db-he-detail{color:var(--anima-mute,#aab8cf);font-size:11px;margin-left:3px}
 .db-he-inline{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .db-he-input,.db-he-paste{font:inherit;font-size:13px;min-width:0;background:var(--anima-well,#202b3b);
- color:var(--anima-ink-strong,#eee);border:1px solid var(--anima-line,#455369);border-radius:6px;padding:8px}
-.db-he-input{flex:1}.db-he-paste{width:100%;min-height:66px;max-height:130px;resize:vertical}
-.db-he-btn{flex:none;font:600 12px/1.35 system-ui,sans-serif;padding:8px 12px;border-radius:7px;cursor:pointer;
+ color:var(--anima-ink-strong,#eee);border:1px solid var(--anima-line,#455369);border-radius:6px;padding:7px}
+.db-he-input{flex:1}.db-he-paste{width:100%;min-height:46px;max-height:100px;resize:vertical}
+.db-he-manual{display:flex;flex-direction:column;gap:5px}.db-he-manual[hidden],.db-he-inline[hidden]{display:none}
+.db-he-btn{flex:none;font:600 12px/1.35 system-ui,sans-serif;padding:7px 11px;border-radius:6px;cursor:pointer;
  color:var(--anima-ink-strong,#e7eef9);background:var(--anima-well,#202b3b);border:1px solid var(--anima-line,#455369)}
 .db-he-btn:hover:not(:disabled){border-color:var(--anima-accent-sky,#71b7f5);background:#344a64}
-.db-he-btn:disabled{opacity:.45;cursor:default}
-.db-he-btn.primary{background:#3265a6;border-color:#6da5e9;color:#fff;font-weight:700}
-.db-he-btn.selected{border-color:var(--anima-accent-sky,#71b7f5);background:#253d59}
-.db-he-sourcebar{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.db-he-sourcebar .db-he-btn{padding:5px 9px}
-.db-he-suggestions{display:flex;flex-wrap:wrap;gap:5px;max-height:96px;overflow:auto}
-.db-he-suggestions:empty{display:none}
-.db-he-footer{display:flex;align-items:center;flex:none;gap:9px;padding:12px 16px;border-top:1px solid var(--anima-line,#455369);
- background:var(--anima-well,#1e293a)}
-.db-he-status{flex:1;min-width:0;font-size:12px;color:var(--anima-mute,#aab8cf);overflow-wrap:anywhere}
-.db-he-status.error{color:#f7a6a6}
+.db-he-btn:disabled{opacity:.45;cursor:default}.db-he-btn.primary{background:#3265a6;border-color:#6da5e9;color:#fff}
+.db-he-preview{padding:9px 12px;display:flex;flex-direction:column;min-width:0;min-height:0;gap:6px;background:var(--anima-well,#1e293a)}
+.db-he-image-viewport{flex:1;min-height:0;overflow:auto;background:#080e19;border-radius:6px;display:flex;align-items:safe center}
+.db-he-image-viewport img{display:block;flex:none;max-width:none;max-height:none;margin:auto;object-fit:contain}
+.db-he-preview-note{font-size:12px;color:var(--anima-mute,#aab8cf);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.db-he-footer{display:flex;align-items:center;flex:none;gap:9px;padding:10px 16px;border-top:1px solid var(--anima-line,#455369);background:var(--anima-well,#1e293a)}
+.db-he-status{flex:1;min-width:0;font-size:12px;color:var(--anima-mute,#aab8cf);overflow-wrap:anywhere}.db-he-status.error{color:#f7a6a6}
 .db-he-menu{position:fixed;z-index:10031;min-width:200px;max-width:calc(100vw - 24px);padding:8px;border-radius:9px;
- background:var(--anima-bg-deep,#141c2a);color:var(--anima-ink-strong,#e7eef9);border:1px solid var(--anima-line,#455369);
- box-shadow:0 8px 28px #0009;font:13px/1.4 system-ui,sans-serif}
+ background:var(--anima-bg-deep,#141c2a);color:var(--anima-ink-strong,#e7eef9);border:1px solid var(--anima-line,#455369);box-shadow:0 8px 28px #0009;font:13px/1.4 system-ui,sans-serif}
 .db-he-menu button{display:block;width:100%;text-align:left;margin:2px 0;padding:7px;border:0;border-radius:5px;background:transparent;color:inherit;cursor:pointer}
 .db-he-menu button:hover,.db-he-menu button.selected{background:var(--anima-well,#263850)}
-@media(max-width:760px){.db-he-panel{width:calc(100vw - 16px);height:calc(100dvh - 16px)}
- .db-he-body{grid-template-columns:1fr;overflow:auto}
- .db-he-side{min-height:300px}.db-he-side+.db-he-side{border-left:0;border-top:1px solid var(--anima-line,#455369)}
- .db-he-scroll{max-height:42vh;flex:none}.db-he-header{padding:9px}.db-he-thumb{width:48px;height:48px}}
+@media(max-width:760px){.db-he-panel{width:calc(100vw - 12px);height:calc(100dvh - 12px)}
+ .db-he-body{grid-template-columns:1fr;overflow:auto}.db-he-right{grid-template-rows:auto minmax(250px,45vh);overflow:visible}
+ .db-he-side{min-height:300px}.db-he-split{display:none}.db-he-scroll{max-height:42vh;flex:none}.db-he-header{padding:9px}}
 `;
     document.head.append(style);
 }
-
-function el(tag, cls, text) {
-    const node=document.createElement(tag);
-    if(cls)node.className=cls;
-    if(text!=null)node.textContent=text;
-    return node;
+function el(tag,cls,text){
+    const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=text;return node;
 }
+let activeEditor=null;
 
-let activeEditor = null;
-
-// Modeless, centered, draggable, with only one draft at a time across browser nodes.
-export function openHistoryTagEditor({post, imageUrl, labelFor, request, lookup, onSaved}) {
+export function openHistoryTagEditor({post,imageSources,translationFor,request,lookup,fusionSlots=[],onSaved}){
     const pid=Number(post.id);
-    if(activeEditor) {
+    if(activeEditor){
         if(activeEditor.pid===pid){activeEditor.focus();return null;}
         if(!activeEditor.close())return null;
     }
     installStyle();
-    const panel=el("div","db-he-panel");
-    panel.setAttribute("role","dialog");
-    panel.setAttribute("aria-label","画像のタグ編集");
-    panel.tabIndex=-1;
-    let draft=null, busy=false, detached=false, menu=null, timer=null, lookupSeq=0, sourceFilter="すべて";
-    let message="", error=false;
-    const header=el("div","db-he-header"), headText=el("div","db-he-headtext");
-    const title=el("h2","db-he-title","タグ編集  ·  #" + pid);
-    const subTitle=el("div","db-he-subtitle","履歴を確認中…");
-    headText.append(title,subTitle);
-    const thumb=el("img","db-he-thumb");
-    thumb.src=imageUrl||"";thumb.alt="編集中の画像";
-    if(!imageUrl)thumb.hidden=true;
-    const closeBtn=el("button","db-he-btn","×");
-    closeBtn.type="button";closeBtn.title="閉じる";closeBtn.setAttribute("aria-label","閉じる");
-    header.append(thumb,headText,closeBtn);
-    const body=el("div","db-he-body"), left=el("section","db-he-side"), right=el("section","db-he-side");
-    const leftHead=el("div","db-he-sectionhead"), leftCount=el("span","db-he-count");
-    leftHead.append(el("h3",null,"現在のタグ"),leftCount);
-    const leftNote=el("div","db-he-note","×で除外・削除。一般タグをクリックすると取り扱いを変更できます。");
-    const current=el("div","db-he-scroll");
-    left.append(leftHead,leftNote,current);
-
-    const rightHead=el("div","db-he-sectionhead"), rightCount=el("span","db-he-count");
+    const panel=el("div","db-he-panel");panel.setAttribute("role","dialog");panel.setAttribute("aria-label","画像のタグ編集");panel.tabIndex=-1;
+    let draft=null,busy=false,detached=false,menu=null,timer=null,lookupSeq=0,message="",error=false;
+    let enabledCategories=null, searchHits=new Set();const translations=new Map(), prefs=readPreferences();
     const btn=(text,fn,primary=false)=>{
         const b=el("button","db-he-btn"+(primary?" primary":""),text);b.type="button";b.onclick=fn;return b;
     };
-    const danbooru=btn("Danbooru のタグを取得",()=>fetchCandidates("danbooru"));
+    const header=el("div","db-he-header"), headText=el("div","db-he-headtext");
+    const title=el("h2","db-he-title","タグ編集  ·  #"+pid),subTitle=el("div","db-he-subtitle","履歴を確認中…");
+    headText.append(title,subTitle);
+    const closeBtn=btn("×",()=>close());closeBtn.setAttribute("aria-label","閉じる");header.append(headText,closeBtn);
+    const options=el("div","db-he-options");
+    for(const [key,label] of [["japanese","和訳を表示"],["category","分類を表示"],["hideUnused","未使用タグを非表示"]]){
+        const holder=el("label"),check=el("input");check.type="checkbox";check.checked=prefs[key];
+        check.onchange=()=>{prefs[key]=check.checked;try{localStorage.setItem(PREFERENCES,JSON.stringify(prefs));}catch{}render();};
+        holder.append(check,document.createTextNode(label));options.append(holder);
+    }
+    const body=el("div","db-he-body"),left=el("section","db-he-side"),right=el("div","db-he-right");
+    const leftHead=el("div","db-he-sectionhead"),leftCount=el("span","db-he-count");
+    leftHead.append(el("h3",null,"登録タグ"),leftCount);
+    const leftNote=el("div","db-he-note","タグをクリックして分類変更。×で画像から除外・削除。");
+    const current=el("div","db-he-scroll");left.append(leftHead,leftNote,current);
+
+    const candidatePane=el("section","db-he-side"),rightHead=el("div","db-he-sectionhead"),rightCount=el("span","db-he-count");
+    const danbooru=btn("Danbooru 取得",()=>fetchCandidates("danbooru"));
     rightHead.append(el("h3",null,"追加候補"),danbooru);
-    const input=el("input","db-he-input");input.type="text";input.placeholder="タグ名・日本語で検索 / オリジナル語";
-    const add=btn("＋追加",()=>addText(input.value,true));
-    const inputRow=el("div","db-he-inline");inputRow.append(input,add);
-    const suggestionBox=el("div","db-he-suggestions");
-    const paste=el("textarea","db-he-paste");paste.placeholder="WD14 / Tag Extractor の出力を貼り付け";
-    const parse=btn("候補に展開",()=>fetchCandidates("WD14"));
+    const input=el("input","db-he-input");input.type="search";input.placeholder="タグ名・日本語で検索";
+    input.setAttribute("aria-label","候補タグ検索");
+    const manualToggle=btn("手入力・貼り付け",()=>{manualBox.hidden=!manualBox.hidden;manualToggle.setAttribute("aria-expanded",String(!manualBox.hidden));if(!manualBox.hidden)paste.focus();});
+    manualToggle.setAttribute("aria-expanded","false");
+    const inputRow=el("div","db-he-inline");inputRow.append(input,manualToggle);
+    const manualBox=el("div","db-he-manual");manualBox.hidden=true;
+    const paste=el("textarea","db-he-paste");paste.placeholder="タグを入力（複数はカンマ・改行で区切る）";
+    const parse=btn("候補に追加",()=>fetchCandidates("paste"));
+    manualBox.append(paste,parse);
     const threshold=el("input");threshold.type="range";threshold.min="0";threshold.max="1";threshold.step=".05";threshold.value=".35";
     threshold.setAttribute("aria-label","候補の最小信頼度");
     const thresholdLabel=el("span","db-he-note","信頼度 35%");
-    const controls=el("div","db-he-inline");controls.append(parse,thresholdLabel,threshold);
-    const filters=el("div","db-he-sourcebar");
+    const controls=el("div","db-he-inline");controls.append(thresholdLabel,threshold);controls.hidden=true;
     const candidates=el("div","db-he-scroll");
-    const candidateNote=el("div","db-he-note","候補をクリックしたタグだけが左側へ追加されます。");
-    right.append(rightHead,inputRow,suggestionBox,paste,controls,filters,candidateNote,rightCount,candidates);
-    body.append(left,right);
-    const footer=el("div","db-he-footer"), status=el("div","db-he-status");status.setAttribute("role","status");
-    const cancel=btn("キャンセル",()=>close());
-    const save=btn("保存",()=>saveDraft(),true);
-    footer.append(status,cancel,save);
-    panel.append(header,body,footer);
-    document.body.append(panel);
-    panel.focus();
+    candidatePane.append(rightHead,inputRow,manualBox,controls,rightCount,candidates);
+
+    // Persistent image preview lives in the lower-right pane, independently
+    // of candidate scrolling and filter/registration changes.
+    const preview=el("section","db-he-preview"),previewHead=el("div","db-he-sectionhead");
+    const previewText=el("div","db-he-preview-note","画像を読み込み中…");
+    const viewport=el("div","db-he-image-viewport"),image=el("img");image.alt="編集中の画像";
+    viewport.append(image);
+    let urls=[],imageIndex=0,zoom=1;
+    function fitImage(){
+        if(!image.naturalWidth||!image.naturalHeight)return;
+        const scale=Math.min(viewport.clientWidth/image.naturalWidth,viewport.clientHeight/image.naturalHeight,1)*zoom;
+        image.style.width=Math.max(1,Math.round(image.naturalWidth*scale))+"px";
+        image.style.height=Math.max(1,Math.round(image.naturalHeight*scale))+"px";
+        previewText.textContent=(urls[imageIndex]?.label||"画像")+" · "+image.naturalWidth+" × "+image.naturalHeight+" · "+Math.round(zoom*100)+"%";
+    }
+    const zoomOut=btn("−",()=>{zoom=Math.max(1,zoom/1.3);fitImage();});
+    const fit=btn("フィット",()=>{zoom=1;fitImage();viewport.scrollTo(0,0);});
+    const zoomIn=btn("＋",()=>{zoom=Math.min(8,zoom*1.3);fitImage();});
+    zoomOut.setAttribute("aria-label","縮小");zoomIn.setAttribute("aria-label","拡大");
+    previewHead.append(previewText,el("div","db-he-inline"));
+    previewHead.lastChild.append(zoomOut,fit,zoomIn);
+    preview.append(previewHead,viewport);
+    function showImage(){
+        if(imageIndex>=urls.length){image.removeAttribute("src");previewText.textContent="画像を取得できません";return;}
+        image.src=urls[imageIndex].url;
+    }
+    function loadImage(item){
+        urls=(imageSources(item)||[]).filter(x=>x?.url);imageIndex=0;zoom=1;showImage();
+    }
+    image.onload=fitImage;
+    image.onerror=()=>{imageIndex++;showImage();};
+    const observer=new ResizeObserver(fitImage);observer.observe(viewport);
+
+    function splitter(container,vertical,first,second,initial){
+        const grip=el("div","db-he-split"+(vertical?" horizontal":""));
+        grip.tabIndex=0;grip.setAttribute("role","separator");grip.setAttribute("aria-orientation",vertical?"horizontal":"vertical");
+        grip.setAttribute("aria-label",vertical?"候補と画像の境界":"登録タグと候補の境界");
+        let value=initial;
+        const adjust=n=>{value=Math.max(25,Math.min(75,n));container.style.setProperty(first,value+"fr");container.style.setProperty(second,(100-value)+"fr");grip.setAttribute("aria-valuenow",String(Math.round(value)));};
+        grip.setAttribute("aria-valuemin","25");grip.setAttribute("aria-valuemax","75");adjust(initial);
+        grip.onpointerdown=e=>{
+            if(e.button!==0)return;e.preventDefault();grip.setPointerCapture(e.pointerId);
+            const move=ev=>{const r=container.getBoundingClientRect();adjust(100*(vertical?(ev.clientY-r.top)/r.height:(ev.clientX-r.left)/r.width));};
+            const end=()=>{grip.removeEventListener("pointermove",move);grip.removeEventListener("pointerup",end);grip.removeEventListener("pointercancel",end);};
+            grip.addEventListener("pointermove",move);grip.addEventListener("pointerup",end);grip.addEventListener("pointercancel",end);
+        };
+        grip.onkeydown=e=>{const delta=(vertical?["ArrowUp","ArrowDown"]:["ArrowLeft","ArrowRight"]).indexOf(e.key);
+            if(delta>=0){e.preventDefault();adjust(value+(delta===0?-3:3));}};
+        return grip;
+    }
+    right.append(candidatePane,splitter(right,true,"--he-candidates","--he-preview",60),preview);
+    body.append(left,splitter(body,false,"--he-left","--he-right",55),right);
+    const footer=el("div","db-he-footer"),status=el("div","db-he-status");status.setAttribute("role","status");
+    const cancel=btn("キャンセル",()=>close()),save=btn("保存",()=>saveDraft(),true);
+    footer.append(status,cancel,save);panel.append(header,options,body,footer);document.body.append(panel);panel.focus();
+    loadImage(post);
 
     function destroy(){
-        if(detached)return;
-        detached=true;clearTimeout(timer);closeMenu();panel.remove();
-        window.removeEventListener("resize",clampPanel);
-        document.removeEventListener("pointerdown",outsideMenu,true);
+        if(detached)return;detached=true;clearTimeout(timer);closeMenu();observer.disconnect();panel.remove();
+        window.removeEventListener("resize",clampPanel);document.removeEventListener("pointerdown",outsideMenu,true);
         if(activeEditor===handle)activeEditor=null;
     }
     function close(force=false){
-        if(busy && !force)return false;
-        if(!force && draft?.dirty() && !window.confirm("未保存のタグ変更を破棄しますか？"))return false;
+        if(busy&&!force)return false;
+        if(!force&&draft?.dirty()&&!window.confirm("未保存のタグ変更を破棄しますか？"))return false;
         destroy();return true;
     }
-    const handle={pid,close,focus:()=>panel.focus(),destroy};
-    activeEditor=handle;
-    closeBtn.onclick=()=>close();
-    panel.addEventListener("keydown",e=>{
-        if(e.key==="Escape"){e.stopPropagation();if(menu)closeMenu();else close();}
-    });
-    // Explicit viewport-relative positioning avoids native dialog/global CSS offsets.
+    const handle={pid,close,focus:()=>panel.focus(),destroy};activeEditor=handle;
+    panel.addEventListener("keydown",e=>{if(e.key==="Escape"){e.stopPropagation();if(menu)closeMenu();else close();}});
     let dragged=false;
     function clampPanel(){
         if(!dragged)return;
-        const r=panel.getBoundingClientRect();
-        panel.style.left=Math.max(8,Math.min(r.left,window.innerWidth-r.width-8))+"px";
-        panel.style.top=Math.max(8,Math.min(r.top,window.innerHeight-r.height-8))+"px";
+        const r=panel.getBoundingClientRect();panel.style.left=Math.max(0,Math.min(r.left,innerWidth-r.width))+"px";
+        panel.style.top=Math.max(0,Math.min(r.top,innerHeight-r.height))+"px";
     }
     window.addEventListener("resize",clampPanel);
-    header.addEventListener("pointerdown",e=>{
+    header.onpointerdown=e=>{
         if(e.button!==0||e.target.closest("button"))return;
-        closeMenu();
-        const r=panel.getBoundingClientRect(), dx=e.clientX-r.left,dy=e.clientY-r.top;
-        panel.style.transform="none";panel.style.left=r.left+"px";panel.style.top=r.top+"px";dragged=true;
-        header.setPointerCapture(e.pointerId);
-        const move=ev=>{
-            panel.style.left=Math.max(8,Math.min(ev.clientX-dx,window.innerWidth-panel.offsetWidth-8))+"px";
-            panel.style.top=Math.max(8,Math.min(ev.clientY-dy,window.innerHeight-panel.offsetHeight-8))+"px";
-        };
+        const r=panel.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
+        panel.style.transform="none";panel.style.left=r.left+"px";panel.style.top=r.top+"px";dragged=true;header.setPointerCapture(e.pointerId);
+        const move=ev=>{panel.style.left=Math.max(0,Math.min(ev.clientX-dx,innerWidth-panel.offsetWidth))+"px";panel.style.top=Math.max(0,Math.min(ev.clientY-dy,innerHeight-panel.offsetHeight))+"px";};
         const end=()=>{header.removeEventListener("pointermove",move);header.removeEventListener("pointerup",end);header.removeEventListener("pointercancel",end);};
         header.addEventListener("pointermove",move);header.addEventListener("pointerup",end);header.addEventListener("pointercancel",end);
-    });
-
-    function setMessage(text="",isError=false){message=text;error=isError;renderStatus();}
-    const thresholdValue=()=>Number(threshold.value);
-    function renderStatus(){
-        status.classList.toggle("error",error);
-        status.textContent=message || (draft?.dirty()?"未保存の変更があります。":"変更はまだありません。");
-        save.disabled=busy||!draft||(!draft.dirty()&&draft.item.archived!==false);
-        add.disabled=parse.disabled=danbooru.disabled=busy||!draft;
-        cancel.disabled=closeBtn.disabled=busy;
-    }
-    function tooltip(tag,row,action){
-        const auto=CATEGORIES[row?.auto_sub_category]||"未分類";
-        const override=draft.getOverride(tag);
-        return [tag,row?.top_group==="general"?
-            (override?"指定: "+CATEGORIES[override]+" / 自動: "+auto:"自動: "+auto):
-            GROUPS[row?.top_group]||"一般",row?.is_danbooru?"Danbooru 辞書":"オリジナル",
-            row?.confidence!=null?"信頼度 "+Math.round(row.confidence*100)+"%":"",
-            row?.status==="blacklisted"?"出力ブラックリスト対象":"",
-            action].filter(Boolean).join("\n");
-    }
-    const display=tag=>labelFor(tag)||tag;
-    const wrapChapter=(root,label,tags,make)=>{
-        if(!tags.length)return;
-        const section=el("div","db-he-group"), chips=el("div","db-he-chips");
-        section.append(el("h4","db-he-group-title",label),chips);
-        for(const tag of tags)chips.append(make(tag));
-        root.append(section);
     };
+
+    const thresholdValue=()=>Number(threshold.value);
+    function setMessage(text="",isError=false){message=text;error=isError;renderStatus();}
+    function renderStatus(){
+        status.classList.toggle("error",error);status.textContent=message||(draft?.dirty()?"未保存の変更があります。":"変更はまだありません。");
+        save.disabled=busy||!draft||(!draft.dirty()&&draft.item.archived!==false);
+        parse.disabled=danbooru.disabled=busy||!draft;cancel.disabled=closeBtn.disabled=busy;
+    }
+    function translation(tag){return translationFor(tag,translations.get(tag)||"")||"";}
+    function display(tag){const ja=prefs.japanese?translation(tag):"";return tag+(ja&&ja!==tag?" ("+ja+")":"");}
+    function tagLabel(elm,tag,{candidate=false}={}){
+        const row=draft.rows.get(tag);
+        elm.append(document.createTextNode(display(tag)));
+        if(prefs.category)elm.append(el("span","db-he-detail"," / "+draft.categoryFor(tag)));
+        if(draft.isBlacklisted(tag))elm.append(el("span","db-he-blacklist","Blacklist"));
+        if(candidate&&row?.confidence!=null)elm.append(el("span","db-he-detail",Math.round(row.confidence*100)+"%"));
+    }
+    function tooltip(tag,action){
+        const row=draft.rows.get(tag),auto=row?.auto_sub_category||"unclassified",override=draft.getOverride(tag);
+        return [tag,draft.categoryFor(tag),row?.top_group==="general"?(override?"指定: "+override+" / 自動: "+auto:"自動: "+auto):"",
+            row?.is_danbooru?"Danbooru 辞書":"オリジナル",
+            [...(draft.sources.get(tag)||[])].filter(s=>s!=="保存済み").join(" / "),
+            unusedReason(draft,tag,enabledCategories),action].filter(Boolean).join("\n");
+    }
+    function chapter(root,key,tags,make,unused=false){
+        if(!tags.length)return;
+        const section=el("div","db-he-group"+(unused?" unused":"")), chips=el("div","db-he-chips");
+        section.append(el("h4","db-he-group-title",key+(unused?" [非表示]":"")),chips);
+        for(const tag of tags)chips.append(make(tag));root.append(section);
+    }
     function closeMenu(){if(menu){menu.remove();menu=null;}}
     function outsideMenu(e){if(menu&&!menu.contains(e.target))closeMenu();}
     document.addEventListener("pointerdown",outsideMenu,true);
     function overrideMenu(tag,anchor){
-        closeMenu();
-        if(!draft.canOverride(tag)||busy)return;
-        const row=draft.rows.get(tag);
-        menu=el("div","db-he-menu");
-        menu.setAttribute("role","menu");
-        menu.append(el("div","db-he-note",tag));
-        const auto=CATEGORIES[row.auto_sub_category]||"未分類";
-        for(const [key,label] of [[null,"指定なし（自動: "+auto+"）"],...Object.entries(CATEGORIES)]){
-            const b=el("button",draft.getOverride(tag)===key?"selected":"",label);b.type="button";
-            b.setAttribute("role","menuitem");
-            b.onclick=()=>{draft.setOverride(tag,key);closeMenu();message="";error=false;render();};
-            menu.append(b);
+        closeMenu();if(!draft.canOverride(tag)||busy)return;
+        const row=draft.rows.get(tag);menu=el("div","db-he-menu");menu.setAttribute("role","menu");
+        menu.append(el("div","db-he-note",tag+" · 全画像共通の分類辞書"));
+        const auto=row.auto_sub_category||"unclassified";
+        for(const [key,label] of [[null,"指定解除（自動: "+auto+"）"],...CATEGORIES.map(k=>[k,k])]){
+            const b=el("button",draft.getOverride(tag)===key?"selected":"",label);b.type="button";b.setAttribute("role","menuitem");
+            b.onclick=()=>{draft.setOverride(tag,key);closeMenu();setMessage("");render();};menu.append(b);
         }
-        document.body.append(menu);
-        const r=anchor.getBoundingClientRect(),m=menu.getBoundingClientRect();
-        menu.style.left=Math.max(8,Math.min(r.left,innerWidth-m.width-8))+"px";
-        menu.style.top=Math.max(8,Math.min(r.bottom+4,innerHeight-m.height-8))+"px";
+        document.body.append(menu);const r=anchor.getBoundingClientRect(),m=menu.getBoundingClientRect();
+        menu.style.left=Math.max(8,Math.min(r.left,innerWidth-m.width-8))+"px";menu.style.top=Math.max(8,Math.min(r.bottom+4,innerHeight-m.height-8))+"px";
         menu.querySelector("button")?.focus();
     }
-    function tagChip(tag){
-        const row=draft.rows.get(tag);
-        const chip=el("span","db-he-chip"+(!draft.original.has(tag)?" manual":""));
-        const classifier=draft.canOverride(tag);
-        const main=el(classifier?"button":"span","db-he-taglabel",display(tag));
-        main.title=tooltip(tag,row,classifier?"クリックで取り扱い変更":"");
+    function registeredChip(tag){
+        const reason=unusedReason(draft,tag,enabledCategories),isExcluded=draft.excluded.has(tag);
+        const chip=el("span","db-he-chip"+(!draft.original.has(tag)?" manual":"")+(reason?" unused":""));
+        const classifier=draft.canOverride(tag),main=el(classifier?"button":"span","db-he-taglabel");
+        tagLabel(main,tag);main.title=tooltip(tag,classifier?"分類変更":"");
         if(classifier){main.type="button";main.onclick=()=>overrideMenu(tag,main);}
-        const remove=el("button","db-he-remove","×");remove.type="button";
-        remove.title=(draft.original.has(tag)?"原本タグを除外":"追加タグを削除")+" : "+tag;
-        remove.setAttribute("aria-label",remove.title);
-        remove.disabled=busy;
-        remove.onclick=()=>{draft.remove(tag);message="";error=false;render();};
-        chip.append(main,remove);
-        return chip;
+        if(isExcluded)main.append(el("span","db-he-detail","Excluded"));
+        const remove=el("button","db-he-remove",isExcluded?"↶":"×");remove.type="button";
+        remove.title=(isExcluded?"復元":draft.original.has(tag)?"原本タグを除外":"追加タグを削除")+" : "+tag;
+        remove.setAttribute("aria-label",remove.title);remove.disabled=busy;
+        remove.onclick=()=>{if(isExcluded)draft.add(tag);else draft.remove(tag);setMessage("");render();};
+        chip.append(main,remove);return chip;
     }
     function candidateChip(tag){
-        const row=draft.rows.get(tag);
-        const restore=draft.original.has(tag)||draft.excluded.has(tag)||draft.sources.get(tag)?.has("復元");
-        const chip=el("span","db-he-chip candidate"+(restore?" restore":""));
-        const b=el("button",null);b.type="button";
-        b.append(el("span","db-he-plus",restore?"↶":"+"),document.createTextNode(display(tag)));
-        b.title=tooltip(tag,row,restore?"クリックで復元":"クリックで追加");
+        const row=draft.rows.get(tag),restore=draft.original.has(tag)||draft.excluded.has(tag)||draft.sources.get(tag)?.has("復元");
+        const chip=el("span","db-he-chip candidate"+(restore?" restore":"")+(draft.isBlacklisted(tag)?" blacklisted":""));
+        const b=el("button",null);b.type="button";b.append(el("span","db-he-plus",restore?"↶":"+"));tagLabel(b,tag,{candidate:true});
+        b.title=tooltip(tag,restore?"クリックで復元":"クリックで追加");
         b.disabled=busy||!draft.canAdd(tag,thresholdValue());
-        b.onclick=()=>{if(!draft.add(tag,thresholdValue())){setMessage("追加タグは最大200件です。",true);return;}message="";error=false;render();};
-        chip.append(b);
-        return chip;
+        b.onclick=()=>{if(!draft.add(tag,thresholdValue())){setMessage("追加タグは最大200件です。",true);return;}setMessage("");render();};
+        chip.append(b);return chip;
     }
     function render(){
         if(!draft||detached){renderStatus();return;}
-        closeMenu();
-        const currentScroll=current.scrollTop,candidateScroll=candidates.scrollTop;
-        current.replaceChildren();candidates.replaceChildren();filters.replaceChildren();
-        const tags=draft.activeTags();
-        leftCount.textContent=tags.length+" 件  ·  追加 "+draft.manual.size+" / 200  ·  除外 "+draft.excluded.size;
-        const additions=tags.filter(t=>!draft.original.has(t));
-        wrapChapter(current,"追加タグ",additions,tagChip);
-        if(!additions.length)current.append(el("p","db-he-note","追加タグなし"));
-        for(const [key,label] of Object.entries(GROUPS)){
-            const sectionTags=tags.filter(t=>draft.original.has(t)&&(draft.rows.get(t)?.top_group||"general")===key);
-            wrapChapter(current,label,sectionTags,tagChip);
+        closeMenu();const y=current.scrollTop,y2=candidates.scrollTop;current.replaceChildren();candidates.replaceChildren();
+        const all=draft.allRegistered(),hidden=all.filter(t=>unusedReason(draft,t,enabledCategories));
+        const visible=prefs.hideUnused?all.filter(t=>!unusedReason(draft,t,enabledCategories)):all;
+        leftCount.textContent=draft.activeTags().length+" 件 · 追加 "+draft.manual.size+" · 除外 "+draft.excluded.size+
+            (prefs.hideUnused&&hidden.length?" · 非表示 "+hidden.length+" 件":"");
+        for(const key of GROUPS.filter(k=>k!=="general")){
+            const tags=visible.filter(t=>draft.categoryFor(t)===key);
+            chapter(current,key,tags,registeredChip,tags.every(t=>unusedReason(draft,t,enabledCategories)));
         }
-        if(!tags.length)current.append(el("p","db-he-note","有効なタグがありません。右側からタグを追加できます。"));
-        const pool=[...draft.rows.keys()].filter(t=>!draft.active(t));
-        const isRestore=t=>draft.original.has(t)||draft.excluded.has(t)||draft.sources.get(t)?.has("復元");
-        const sourceNames=["すべて","復元","Danbooru","WD14","手入力"];
-        for(const name of sourceNames){
-            const b=btn(name,()=>{sourceFilter=name;candidates.scrollTop=0;render();});
-            if(name===sourceFilter)b.classList.add("selected");
-            b.setAttribute("aria-pressed",String(name===sourceFilter));filters.append(b);
+        const general=visible.filter(t=>draft.rows.get(t)?.top_group==="general"||!draft.rows.get(t));
+        if(general.length)current.append(el("h4","db-he-group-title db-he-general-title","general"));
+        for(const key of [...CATEGORIES,"unclassified"]){
+            const tags=general.filter(t=>draft.categoryFor(t)===key);
+            chapter(current,key,tags,registeredChip,tags.every(t=>unusedReason(draft,t,enabledCategories)));
         }
-        const available=pool.filter(t=>draft.canAdd(t,thresholdValue()));
-        const visible=available.filter(t=>sourceFilter==="すべて"||
-            (sourceFilter==="復元"?isRestore(t):draft.sources.get(t)?.has(sourceFilter)));
-        const restores=visible.filter(isRestore), newTags=visible.filter(t=>!isRestore(t));
-        wrapChapter(candidates,"除外・削除したタグ（復元）",restores,candidateChip);
-        wrapChapter(candidates,"クリックで追加",newTags,candidateChip);
-        if(!visible.length)candidates.append(el("p","db-he-note","候補はありません。Danbooru の取得、貼り付け、またはタグ検索から追加できます。"));
-        const blocked=pool.filter(t=>BLOCKED.has(draft.rows.get(t)?.status)&&!draft.canAdd(t,thresholdValue())).length;
-        const below=pool.filter(t=>!BLOCKED.has(draft.rows.get(t)?.status)&&!draft.canAdd(t,thresholdValue())).length;
-        rightCount.textContent=visible.length+" 件"+(below?" · 低信頼度 "+below+" 件":"")+(blocked?" · 除外 "+blocked+" 件":"");
+        if(!visible.length)current.append(el("p","db-he-note","表示対象のタグはありません。"));
+        const q=input.value.trim().toLowerCase();
+        const pool=[...draft.rows.keys()].filter(t=>!draft.active(t)&&
+            ([...(draft.sources.get(t)||[])].some(s=>s!=="検索")||searchHits.has(t)));
+        const valid=pool.filter(t=>!INVALID.has(draft.rows.get(t)?.status)||draft.original.has(t));
+        const available=valid.filter(t=>draft.canAdd(t,thresholdValue()));
+        const filtered=available.filter(t=>!q||searchHits.has(t)||t.includes(normalized(q))||translation(t).toLowerCase().includes(q));
+        if(filtered.length){
+            const chips=el("div","db-he-chips");for(const tag of filtered)chips.append(candidateChip(tag));candidates.append(chips);
+        }else candidates.append(el("p","db-he-note",q?"一致する候補がありません。":"Danbooru取得、検索、手入力でタグ候補を追加できます。"));
+        const below=valid.length-available.length;
+        rightCount.textContent=filtered.length+" 件"+(below?" · 低信頼度 "+below+" 件":"")+
+            (pool.length-valid.length?" · 無効 "+(pool.length-valid.length)+" 件":"");
+        controls.hidden=!valid.some(t=>draft.rows.get(t)?.confidence!=null);
         thresholdLabel.textContent="信頼度 "+Math.round(thresholdValue()*100)+"%";
-        current.scrollTop=currentScroll;candidates.scrollTop=candidateScroll;
-        renderStatus();
+        current.scrollTop=y;candidates.scrollTop=y2;renderStatus();
     }
     async function withBusy(fn){
-        if(busy||detached)return;
-        busy=true;render();
+        if(busy||detached)return;busy=true;render();
         try{await fn();}catch(e){if(!detached)setMessage(e.message||String(e),true);}
         finally{busy=false;if(!detached)render();}
     }
-    async function fetchCandidates(source){
+    async function fetchCandidates(source,manualText=null){
         if(!draft)return;
-        if(source==="WD14"&&!paste.value.trim())return setMessage("タグ出力を貼り付けてください。",true);
+        const text=source==="paste"?String(manualText??paste.value):"";
+        if(source==="paste"&&!text.trim())return;
         await withBusy(async()=>{
             setMessage("候補を取得中…");
-            const data=await request("/parse_tags",{
-                source:source==="danbooru"?"danbooru":"paste",text:source==="WD14"?paste.value:"",
-                min_confidence:0,allow_unarchived:true
-            });
+            const data=await request("/parse_tags",{source,text,single:manualText!==null,min_confidence:0,allow_unarchived:true});
             if(detached)return;
-            const name=source==="danbooru"?"Danbooru":"WD14";
-            draft.merge(data.tags,name);sourceFilter=name;candidates.scrollTop=0;
-            setMessage(data.tags.length+" 件を取得しました。追加したいタグをクリックしてください。");
+            draft.merge(data.tags,source==="danbooru"?"Danbooru":"手入力");
+            if(source==="paste"){paste.value="";manualBox.hidden=true;manualToggle.setAttribute("aria-expanded","false");}
+            input.value="";searchHits.clear();++lookupSeq;clearTimeout(timer);
+            setMessage(data.tags.length+" 件を候補に取得しました。クリックで登録できます。");
         });
     }
-    async function addText(text,direct){
-        if(!draft||!String(text||"").trim())return;
-        await withBusy(async()=>{
-            const data=await request("/parse_tags",{text,single:true,min_confidence:0,allow_unarchived:true});
-            if(detached)return;
-            draft.merge(data.tags,"手入力");sourceFilter="すべて";
-            const row=data.tags[0],tag=row?.tag;
-            if(tag&&draft.active(tag))setMessage("既に追加されています: "+tag);
-            else if(tag&&direct&&draft.add(tag,thresholdValue())){input.value="";suggestionBox.replaceChildren();setMessage("");}
-            else setMessage("追加できません。除外対象・無効タグ・登録上限を確認してください。",true);
-        });
-    }
-    input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();addText(input.value,true);}});
+    input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();fetchCandidates("paste",input.value);}});
     input.addEventListener("input",()=>{
-        clearTimeout(timer);const seq=++lookupSeq,query=input.value.trim();suggestionBox.replaceChildren();
-        if(query.length<2)return;
+        clearTimeout(timer);const seq=++lookupSeq,q=input.value.trim();searchHits=new Set();render();
+        if(q.length<2)return;
         timer=setTimeout(async()=>{
             try{
-                const data=await lookup(query);
-                if(detached||seq!==lookupSeq)return;
+                const data=await lookup(q);
+                if(detached||seq!==lookupSeq||!draft)return;
+                const names=[];
                 for(const item of data.tags||[]){
-                    const b=btn(labelFor(item.tag,item.cn)||item.tag,()=>addText(item.tag,true));
-                    b.title=item.tag;suggestionBox.append(b);
+                    if(!item.tag)continue;names.push(item.tag);if(item.cn)translations.set(normalized(item.tag),item.cn);
                 }
-            }catch(e){/* local search is supplemental; manual input remains usable */}
+                if(!names.length)return;
+                const parsed=await request("/parse_tags",{text:names.join(", "),min_confidence:0,allow_unarchived:true});
+                if(detached||seq!==lookupSeq)return;
+                searchHits=new Set(parsed.tags.map(r=>normalized(r.tag)));
+                draft.merge(parsed.tags,"検索");render();
+            }catch(e){/* manual input remains usable */}
         },180);
     });
-    threshold.oninput=()=>render();
-
+    threshold.oninput=render;
     async function saveDraft(){
-        if(!draft||busy)return;
-        const payload=draft.payload();
+        if(!draft||busy)return;const payload=draft.payload();
         await withBusy(async()=>{
-            setMessage("NAS に保存中…");
-            const data=await request("/tags",payload);
+            setMessage("NAS に保存中…");const data=await request("/tags",payload);
             if(detached)return;
             try{onSaved(data.item,payload.overrides);}finally{destroy();}
         });
@@ -446,9 +467,13 @@ export function openHistoryTagEditor({post, imageUrl, labelFor, request, lookup,
         const data=await request("/parse_tags",{include_existing:true,allow_unarchived:true});
         if(detached)return;
         draft=createHistoryTagDraft(data.item,data.tags);
+        if(fusionSlots.length&&data.fusion_categories){
+            enabledCategories=new Set(fusionSlots.flatMap(slot=>data.fusion_categories[String(slot)]||[]));
+            leftNote.textContent="融合 "+fusionSlots.join(" / ")+" の分類別出力を表示（all ポートは別）。タグクリックで分類変更。";
+        }
         subTitle.textContent=data.item.archived?(data.item.use_count?"使用 "+data.item.use_count+" 回 · 履歴に保存済み":"未使用 · 履歴に保存済み"):
             "未使用 · 保存すると履歴を作成します";
-        setMessage("");
+        loadImage(data.item.archived?data.item:post);setMessage("");
     });
     return handle;
 }

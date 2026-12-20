@@ -23,10 +23,10 @@ test("candidate acquisition is draft-only; only individual clicks become additio
     assert.deepEqual(draft.payload().manual_tags,["manual_tag"]);
     assert.equal(draft.add("smile"),true);
     assert.equal(draft.add("background"),false);
-    assert.equal(draft.add("censored"),false);
+    assert.equal(draft.add("censored"),true);
     assert.equal(draft.add("background",.1),true);
     // Raising the threshold after a click does not undo a staged addition.
-    assert.deepEqual(draft.payload().manual_tags,["manual_tag","smile","background"]);
+    assert.deepEqual(draft.payload().manual_tags,["manual_tag","smile","censored","background"]);
     assert.equal(draft.payload().expected_revision,4);
     assert.deepEqual(item.manual_tags,["manual_tag"]);
 });
@@ -70,5 +70,41 @@ test("image information opens the same editor from its action toolbar; editor is
     assert.match(browser,/edit\.onclick = \(\) => openHistoryTagEditor\(_tagOverlayPost\)/);
     assert.doesNotMatch(browser,/overlayContent\.prepend\(edit\)/);
     assert.match(src,/left:50%;top:50%;transform:translate\(-50%,-50%\)/);
-    assert.doesNotMatch(src,/type\s*=\s*["']checkbox["']/);
+    assert.match(src,/check\.type="checkbox"/);
+    assert.match(src,/right\.append\(candidatePane,splitter\(right,true,[^\n]+,preview\)/);
+    assert.doesNotMatch(src,/sourceFilter|WD14.*貼り付け/);
+    assert.match(src,/imageSources\(item\)/);
+    assert.match(browser,/repair_original/);
+});
+
+test("classification keys, unused projection and blacklist registration remain independent",async()=>{
+    const {createHistoryTagDraft,unusedReason,GROUPS,CATEGORIES}=await load;
+    assert.deepEqual(GROUPS,["quality_meta","count","character","series","artist","general"]);
+    assert.deepEqual(CATEGORIES,["body_features","clothing","pose","expression","background","accessories","other"]);
+    const draft=createHistoryTagDraft({tags:"1girl highres long_hair blush",manual_tags:[],excluded_tags:[],archived:true},[
+        description("1girl","exists_in_post",{top_group:"count"}),
+        description("highres","exists_in_post",{top_group:"quality_meta"}),
+        description("long_hair","exists_in_post"),
+        description("blush","exists_in_post",{auto_sub_category:"expression"}),
+        description("censored","blacklisted",{auto_sub_category:null,is_blacklisted:true}),
+        description("unknown","ok",{auto_sub_category:null})
+    ]);
+    const slot1=new Set(["quality_meta","count","pose","expression","background","other","unclassified"]);
+    assert.equal(unusedReason(draft,"long_hair",slot1),"未使用");
+    assert.equal(unusedReason(draft,"highres",slot1),"");
+    assert.equal(unusedReason(draft,"blush",slot1),"");
+    assert.equal(draft.add("censored"),true);
+    assert.equal(unusedReason(draft,"censored",slot1),"Blacklist");
+    assert.equal(draft.add("unknown"),true);
+    assert.equal(draft.categoryFor("unknown"),"other");
+    assert.deepEqual(draft.payload().overrides,{censored:"other",unknown:"other"});
+    assert.equal(draft.canOverride("censored"),true);
+    assert.equal(draft.setOverride("long_hair","pose"),true);
+    assert.equal(unusedReason(draft,"long_hair",slot1),"");
+    assert.equal(draft.setOverride("long_hair","body_features"),true);
+    assert.equal(Object.hasOwn(draft.payload().overrides,"long_hair"),false);
+    assert.equal(draft.remove("long_hair"),true);
+    assert.equal(unusedReason(draft,"long_hair",slot1),"Excluded");
+    assert.equal(draft.add("long_hair"),true);
+    assert.equal(draft.categoryFor("long_hair"),"body_features");
 });

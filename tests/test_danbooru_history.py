@@ -162,7 +162,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.db._result_cache, {})
         self.assertEqual(h.list_entries("my_original")[0]["id"], 123)
         with self.assertRaises(ValueError):
-            h.update_tags(123, ["censored"])
+            h.update_tags(123, ["rating:s"])
         with self.assertRaises(ValueError):
             h.update_tags(123, ["character_name"], {"character_name":"pose"})
         with self.assertRaises(RuntimeError):
@@ -281,6 +281,95 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(h.read(123), before)
         self.assertNotIn("smile",h.read(123)["post"]["tag_string"])
         self.assertNotIn("smile",h.read(123).get("manual_tags",[]))
+
+
+    def test_original_bytes_dimensions_default_output_and_explicit_sample(self):
+        import hashlib
+        buf = BytesIO()
+        Image.new("RGB", (1200, 900), (10, 20, 30)).save(buf, "PNG")
+        full = buf.getvalue()
+        self.post.update(image_width=1200, image_height=900, md5=hashlib.md5(full).hexdigest())
+        h._download = lambda url: full if url == self.post["file_url"] else self.raw
+        meta = h.prepare(123)
+        self.assertEqual(meta["files"]["original"]["width"], 1200)
+        self.assertEqual(meta["files"]["original"]["height"], 900)
+        self.assertEqual(h.archive_path(123, meta["files"]["original"]["path"]).read_bytes(), full)
+        self.assertEqual(meta["files"]["reference"]["width"], 24)
+        original_prompt = self.prompt()
+        _, files = h.prepare_prompt(original_prompt)
+        self.assertEqual(files, [meta["files"]["original"]["path"]])
+        sample_prompt = self.prompt()
+        sample_prompt["87"]["inputs"]["node_settings"] = '{"original_resolution":false}'
+        _, files = h.prepare_prompt(sample_prompt)
+        self.assertEqual(files, [meta["files"]["reference"]["path"]])
+        h.record(["123"], "job:original")
+        self.assertTrue(h.list_entries()[0]["original_saved"])
+        self.assertEqual(h.list_entries()[0]["original_width"], 1200)
+
+    def test_missing_or_wrong_resolution_is_not_original_and_repair_preserves_history(self):
+        import hashlib
+        buf = BytesIO()
+        Image.new("RGB", (1200, 900)).save(buf, "PNG")
+        full = buf.getvalue()
+        self.post.update(image_width=1200, image_height=900, md5=hashlib.md5(full).hexdigest())
+        # A CDN response containing only a sample must not be labeled original.
+        h._download = lambda url: self.raw
+        h.prepare(123)
+        h.record(["123"], "job:old")
+        h.update_tags(123, ["long_hair"], excluded_tags=["test"])
+        before = h.read(123)
+        self.assertFalse(h.list_entries()[0]["original_saved"])
+        self.assertEqual(h.list_entries()[0]["original_status"], "missing")
+        with self.assertRaisesRegex(RuntimeError, "original image unavailable"):
+            h.prepare_prompt(self.prompt())
+        tag_only = self.prompt()
+        tag_only["87"]["inputs"]["selection_data"] = '{"post_id":123,"image_connected":false}'
+        self.assertEqual(h.prepare_prompt(tag_only)[1], [])
+        with self.assertRaises(RuntimeError):
+            h.repair_original(123)
+        self.assertEqual(h.read(123), before)
+        h._download = lambda url: full if url == self.post["file_url"] else self.raw
+        repaired = h.repair_original(123)
+        self.assertTrue(repaired["original_saved"])
+        after = h.read(123)
+        for key in ("manual_tags", "excluded_tags", "manual_revision", "use_count", "events", "classified", "post"):
+            self.assertEqual(after[key], before[key])
+        self.assertEqual(h.archive_path(123, after["files"]["original"]["path"]).read_bytes(), full)
+
+    def test_blacklist_registration_and_other_default_do_not_bypass_output_filter(self):
+        h.prepare(123)
+        supplied = ["Local Test Token ZZZ", "censored", "user_blocked"]
+        censored_auto = h.editor_state(123, "censored")["tags"][0]["auto_sub_category"]
+        censored_category = "other" if censored_auto != "other" else "pose"
+        item = h.update_tags(123, supplied, overrides={"censored":censored_category})
+        self.assertEqual(item["manual_tags"], ["local_test_token_zzz", "censored", "user_blocked"])
+        self.assertEqual(item["tags"], "1girl test")
+        self.assertEqual(cfg.snapshot()["mappings"]["local_test_token_zzz"], "other")
+        rows = {r["tag"]:r for r in h.editor_state(123, include_existing=True)["tags"]}
+        self.assertTrue(rows["censored"]["is_blacklisted"])
+        self.assertTrue(rows["user_blocked"]["is_blacklisted"])
+        self.assertEqual(rows["local_test_token_zzz"]["current_override"], "other")
+        p = self.prompt()
+        h.prepare_prompt(p)
+        snapshot = json.loads(p["87"]["inputs"]["selection_data"])["_archive"]["123"]["groups"]
+        self.assertNotIn("censored", snapshot["all"])
+        self.assertNotIn("user_blocked", snapshot["all"])
+        self.assertIn("local_test_token_zzz", snapshot["general"])
+        h.update_tags(123, overrides={"local_test_token_zzz":None})
+        self.assertNotIn("local_test_token_zzz", cfg.snapshot()["mappings"])
+        h.update_tags(123, ["censored"], mode="remove")
+        self.assertEqual(cfg.snapshot()["mappings"]["censored"], censored_category)
+        h.update_tags(123, ["long_hair"], overrides={"long_hair":"pose"})
+        h.update_tags(123, overrides={"long_hair":"body_features"})
+        self.assertNotIn("long_hair", cfg.snapshot()["mappings"])
+
+    def test_video_reference_is_not_misrepresented_as_raster_original(self):
+        self.post.update(file_ext="mp4")
+        meta=h.prepare(123)
+        self.assertFalse(h._list_entry(meta)["original_saved"])
+        self.assertEqual(h._list_entry(meta)["original_status"], "video")
+        self.assertEqual(h.choose_image(meta, True), meta["files"]["reference"])
+
 
 if __name__ == "__main__":
     unittest.main()

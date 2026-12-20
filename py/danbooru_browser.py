@@ -2342,11 +2342,24 @@ class DanbooruBrowser:
             return (self._placeholder_image() if skip_image else image), self._filter_groups(groups, blacklist_set)
         # A saved selection can contain stale or partial tags. Use it only
         # for its ID; independent image cache entries never provide tag data.
+        local_meta = history.read(post_id)
+        if local_meta:
+            groups = history.merged_groups(local_meta)
+            if skip_image:
+                return self._placeholder_image(), self._filter_groups(groups, blacklist_set)
+            try:
+                chosen = history.choose_image(local_meta, original_resolution)
+            except RuntimeError:
+                local_meta = history.prepare(post_id)
+                chosen = history.choose_image(local_meta, original_resolution)
+                groups = history.merged_groups(local_meta)
+            image, groups = history.archived_result(post_id, {"groups": groups, "path": chosen["path"]})
+            return image, self._filter_groups(groups, blacklist_set)
         post = _get_post_cached(post_id)
         if not post:
             raise RuntimeError("Complete Danbooru post metadata unavailable")
         groups, _ = _classify_post_tags(post)
-        groups = history.merged_groups(history.read(post_id) or {}, groups)
+        groups = history.merged_groups({}, groups)
         groups = self._filter_groups(groups, blacklist_set)
 
         if skip_image:
@@ -2395,7 +2408,7 @@ class DanbooruBrowser:
             ns = json.loads(node_settings) if node_settings else {}
         except json.JSONDecodeError:
             ns = {}
-        _or = bool(ns.get("original_resolution", False))
+        _or = bool(ns.get("original_resolution", True))
 
         # ── 分序号融合模式 ──
         fusion_raw = (kwargs or {}).get("_tag_fusion", "") or ""
@@ -2441,24 +2454,18 @@ class DanbooruBrowser:
                     if groups is None:
                         continue
                     general_tags = groups.get("general", [])
-                    if slot_key == "1":
-                        # 1号：quality_meta + count + general 的子集（pose/expression/background/other）
-                        result_groups["quality_meta"].extend(groups.get("quality_meta", []))
-                        result_groups["count"].extend(groups.get("count", []))
+                    # The editor uses this same group selection. The all port
+                    # still contains every filtered tag, irrespective of slot.
+                    enabled = history.FUSION_CATEGORIES[slot_key]
+                    for key in enabled:
+                        if key in result_groups:
+                            result_groups[key].extend(groups.get(key, []))
+                    if slot_key in ("1", "2"):
                         sub, uncat = classify_general(general_tags, user_mappings)
-                        for bk in ("pose", "expression", "background", "other"):
-                            _sub_buckets[bk].extend(sub.get(bk, []))
+                        for key in enabled:
+                            if key in _sub_buckets:
+                                _sub_buckets[key].extend(sub.get(key, []))
                         _uncategorized.extend(uncat)
-                    elif slot_key == "2":
-                        # 2号：character + series + body_features + clothing + accessories
-                        result_groups["character"].extend(groups.get("character", []))
-                        result_groups["series"].extend(groups.get("series", []))
-                        sub, uncat = classify_general(general_tags, user_mappings)
-                        for bk in ("body_features", "clothing", "accessories"):
-                            _sub_buckets[bk].extend(sub.get(bk, []))
-                        _uncategorized.extend(uncat)
-                    else:  # 3号
-                        result_groups["artist"].extend(groups.get("artist", []))
                     result_groups["all"].extend(groups.get("all", []))
             # ── 通用端口输出：按顺序合并子分类 ──
             _order = ["body_features", "clothing", "pose", "expression", "background", "accessories", "other"]
