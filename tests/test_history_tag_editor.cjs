@@ -109,23 +109,27 @@ test("classification keys, unused projection and blacklist registration remain i
     assert.equal(draft.categoryFor("long_hair"),"body_features");
 });
 
-test("usage follows the downstream classifier ports, not fusion alone",async()=>{
-    const {deriveUsage,DEFAULT_USAGE}=await load;
-    const browser={id:1,outputs:Array.from({length:9},()=>({links:[]}))};
-    const classifier={id:2,type:"DanbooruTagClassifier",outputs:Array.from({length:14},()=>({links:[]}))};
-    const sink={id:3,type:"FinalPrompt",outputs:[]};
-    const nodes={1:browser,2:classifier,3:sink};
-    const graph={links:{1:{target_id:2},2:{target_id:3},3:{target_id:3}},getNodeById:id=>nodes[id]};
-    assert.deepEqual([...deriveUsage(graph,browser)],DEFAULT_USAGE);
-    browser.outputs[1].links=[1];
-    classifier.outputs[9].links=[2]; // expression
-    classifier.outputs[12].links=[3]; // other
-    const usage=deriveUsage(graph,browser,new Set(["body_features","clothing"]));
-    assert.deepEqual([...usage],["expression","other"]);
-    assert.equal(usage.has("body_features"),false);
-    assert.equal(usage.has("quality_meta"),false);
-    classifier.outputs[0].links=[2];
-    assert.equal(deriveUsage(graph,browser).has("body_features"),true);
+test("verified Anima-booru profile and compact identity metadata are independent",async()=>{
+    const {DEFAULT_USAGE,identityGroups,createHistoryTagDraft,unusedReason}=await load;
+    assert.deepEqual(DEFAULT_USAGE,["count","pose","expression","background","other"]);
+    const specs=[["1girl","count"],["highres","quality_meta"],["series_a","series"],["series_b","series"],
+        ["chara_a","character"],["chara_b","character"],["artist_a","artist"],
+        ["body","body_features"],["dress","clothing"],["bow","accessories"],
+        ["standing","pose"],["smile","expression"],["sky","background"],["composition","other"]];
+    const draft=createHistoryTagDraft({tags:specs.map(r=>r[0]).join(" "),archived:true},
+        specs.map(([tag,group])=>description(tag,"exists_in_post",{
+            top_group:["count","quality_meta","series","character","artist"].includes(group)?group:"general",
+            auto_sub_category:group})));
+    assert.deepEqual(identityGroups(draft),[["series_a","series_b"],["chara_a","chara_b"],["artist_a"]]);
+    for(const [tag,group] of specs)assert.equal(unusedReason(draft,tag),DEFAULT_USAGE.includes(group)?"":"未使用");
+    draft.remove("series_a");
+    assert.deepEqual(identityGroups(draft),[["series_b"],["chara_a","chara_b"],["artist_a"]]);
+});
+
+test("typing search publishes dictionary results before optional semantic supplement",()=>{
+    assert.match(src,/const data=await lookup\(q,false\);[\s\S]*?searchLoading=false;[\s\S]*?render\(\);[\s\S]*?lookup\(q,true\)/);
+    const browser=fs.readFileSync(path.join(__dirname,"../js/danbooru_browser.js"),"utf8");
+    assert.match(browser,/history_search_tags[\s\S]*?local_tags/);
 });
 
 test("blacklist stages a global setting without deleting the source tag",async()=>{

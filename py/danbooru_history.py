@@ -239,7 +239,7 @@ def upload_image(raw, filename="image"):
 
 
 def repair_original(pid):
-    """Repair just the image asset, without refreshing tags or usage events."""
+    """Restore authoritative bytes only; report why recovery failed."""
     from . import danbooru_browser as db, user_tag_config as cfg
     pid = pid_of(pid)
     with _LOCK:
@@ -253,75 +253,98 @@ def repair_original(pid):
         post = dict(meta.get("post") or {})
         if _video_post(post):
             raise ValueError("Video originals are not raster images")
-        # First use the archived authoritative URL. If it is missing/stale,
-        # obtain verified metadata and update image identity fields only.
-        tried = set()
+        errors = []
         for fresh in (False, True):
             if fresh:
                 try:
-                    detail = db.get_post_detail(int(pid))
+                    detail = db.get_post_detail(int(pid), fresh=True)
                     if not detail or str(detail.get("id")) != pid:
-                        continue
+                        errors.append("最新投稿情報を取得できません")
+                        break
                     for key in ("file_url", "file_ext", "md5", "image_width", "image_height", "media_asset"):
                         if detail.get(key) is not None:
                             post[key] = detail[key]
                     if _video_post(post):
+                        errors.append("動画の原本は対象外")
                         break
-                except Exception:
-                    continue
+                except Exception as exc:
+                    errors.append("投稿情報: " + type(exc).__name__)
+                    break
             url = _original_url(post)
-            if not url or url in tried:
+            if not url:
+                errors.append("原本URLなし")
                 continue
-            tried.add(url)
-            raw = _download(url)
+            # Recover an already-archived reference without network only if
+            # the authoritative hash proves that it is the exact original.
+            reference = meta.get("files", {}).get("reference")
+            raw = None
+            if post.get("md5") and _valid_file(pid, reference):
+                try:
+                    path = archive_path(pid, reference["path"])
+                    if path.stat().st_size <= _MAX_BYTES:
+                        candidate = path.read_bytes()
+                        if hashlib.md5(candidate, usedforsecurity=False).hexdigest() == str(post["md5"]).lower():
+                            raw = candidate
+                except (OSError, ValueError, KeyError):
+                    pass
+            if raw is None:
+                # A repair must bypass a stale/wrong cached sample. Retrying
+                # the same URL after fresh authoritative metadata is valid.
+                raw = _download(url, bypass_cache=True, diagnostics=errors)
             if not raw:
                 continue
             try:
                 entry = _save_original(pid, post, url, raw)
-            except (OSError, ValueError, SyntaxError):
+            except (OSError, ValueError, SyntaxError) as exc:
+                errors.append(str(exc))
                 continue
             meta["post"] = post
             meta.setdefault("files", {})["original"] = entry
             _save(meta)
             cfg.clear_browser_cache()
             return _list_entry(meta)
-        raise RuntimeError(f"Danbooru #{pid}: original image unavailable; existing archive unchanged")
+        reason = " / ".join(dict.fromkeys(errors)) or "原本を取得できません"
+        raise RuntimeError(f"Danbooru #{pid}: {reason}; existing archive unchanged")
 
 
-def _download(url):
-    """Use the plugin's bounded CDN cache and existing guarded session."""
+def _download(url, *, bypass_cache=False, diagnostics=None):
+    """Use the same buffered response contract as the gallery image proxy.
+
+    donmai_client may return a browser-bridge response with only status_code
+    and content, not a requests streaming/context-manager response.
+    """
     from . import danbooru_browser as db
     from .security_policy import require_https, raster_type
     if not url:
         return None
+
+    def check(raw):
+        if not raw or len(raw) > _MAX_BYTES:
+            raise ValueError("原本画像サイズが上限外")
+        raster_type(raw)
+        with Image.open(BytesIO(raw)) as im:
+            im.verify()
+        return raw
+
     try:
         require_https(url, ("donmai.us",))
         path = Path(db._cdn_cache_path(url))
-        if path.is_file() and path.stat().st_size <= _MAX_BYTES:
-            raw = path.read_bytes()
-            raster_type(raw)
-            with Image.open(BytesIO(raw)) as im:
-                im.verify()
-            return raw
+        if not bypass_cache and path.is_file() and path.stat().st_size <= _MAX_BYTES:
+            return check(path.read_bytes())
     except (OSError, ValueError, SyntaxError):
         pass
     try:
         require_https(url, ("donmai.us",))
-        with db._CDN_SESSION.get(url, timeout=(5, 20), stream=True,
-                                 allow_redirects=False) as response:
-            if response.status_code != 200:
-                return None
-            data = bytearray()
-            for chunk in response.iter_content(256 * 1024):
-                data.extend(chunk)
-                if len(data) > _MAX_BYTES:
-                    return None
-            raw = bytes(data)
-            raster_type(raw)
-            with Image.open(BytesIO(raw)) as im:
-                im.verify()
-            return raw
-    except Exception:
+        response = db._CDN_SESSION.get(url, timeout=25, allow_redirects=False)
+        status = getattr(response, "status_code", 0)
+        if status != 200:
+            if diagnostics is not None:
+                diagnostics.append(f"CDN HTTP {status}")
+            return None
+        return check(getattr(response, "content", b""))
+    except Exception as exc:
+        if diagnostics is not None:
+            diagnostics.append(f"CDN画像取得: {type(exc).__name__}")
         return None
 
 
@@ -1016,9 +1039,21 @@ def register_routes(routes):
             query = body.get("query", "")
             if not isinstance(query, str) or len(query) > 200:
                 raise ValueError("Invalid search query")
-            return web.json_response(await asyncio.to_thread(search, query))
+            pid = body.get("pid")
+            semantic = body.get("semantic") is True
+            def lookup():
+                result = search(query, include_semantic=semantic)
+                if pid is not None:
+                    from .user_tag_config import normalize_tag
+                    meta = read(pid) or _preview_meta(pid)
+                    rows = _describe_tags(meta, [(normalize_tag(item["tag"]), None) for item in result["tags"]], 0)
+                    result["rows"] = rows
+                return result
+            return web.json_response(await asyncio.to_thread(lookup))
         except (ValueError, TypeError, AttributeError):
             return web.json_response({"error": "Invalid search query"}, status=400)
+        except (RuntimeError, OSError):
+            return web.json_response({"error": "Tag search unavailable"}, status=503)
 
     @routes.get("/danbooru_anima/history/{pid}")
     async def history_detail(request):

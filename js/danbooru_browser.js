@@ -5,7 +5,7 @@ import "./00_anima_queue_snapshot.js?v=4";
 import "./00_anima_theme.js";
 import "./00_anima_fav_grid.js";
 import "./anima_collapse_outputs.js";
-import { openHistoryTagEditor as openHistoryTagEditorPanel, deriveUsage } from "./history_tag_editor.js?v=4";
+import { openHistoryTagEditor as openHistoryTagEditorPanel } from "./history_tag_editor.js?v=5";
 // 模块级变量，跟踪事件监听器引用，避免 onNodeCreated 重复添加
 let _pageKeyHandlerInstalled = false;
 // 全局翻译缓存（跨节点共享，避免作用域问题）
@@ -5372,7 +5372,8 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 }finally{
                     repairingHistory=false;updateRepairButton();
                     if(_historyMode){showHistoryPage(_historyPage,true);pageInfo.textContent="原本修復: "+ok+" 件成功・"+failed.length+" 件失敗";
-                        pageInfo.title=failed.join("\n");}
+                        pageInfo.title=failed.join("\n");
+                        if(failed.length)window.alert("原本修復: "+ok+" 件成功・"+failed.length+" 件失敗\n"+failed.slice(0,20).join("\n")+(failed.length>20?"\n…残り "+(failed.length-20)+" 件":""));}
                 }
             };
 
@@ -5415,10 +5416,27 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     if(!response.ok||!data.success)throw Error(data.error||"HTTP "+response.status);
                     return data;
                 };
-                const lookup=async query=>{
-                    const response=await fetch("/danbooru_anima/history_search_tags",{method:"POST",
-                        headers:{"Content-Type":"application/json"},body:JSON.stringify({query})});
-                    return response.json();
+                const lookup=async(query,semantic=false)=>{
+                    try{
+                        const response=await fetch("/danbooru_anima/history_search_tags",{method:"POST",
+                            headers:{"Content-Type":"application/json"},body:JSON.stringify({query,pid,semantic})});
+                        if(!response.ok)throw Error("HTTP "+response.status);
+                        const data=await response.json();
+                        if(!Array.isArray(data.rows))throw Error("候補応答が不正");
+                        return data;
+                    }catch(e){
+                        if(semantic)throw e;
+                        // Retain the previously working local autocomplete
+                        // if the expanded endpoint is unavailable (e.g.
+                        // the Python process still runs the prior checkout).
+                        const response=await fetch("/danbooru_anima/local_tags",{method:"POST",
+                            headers:{"Content-Type":"application/json"},body:JSON.stringify({query})});
+                        if(!response.ok)throw Error("HTTP "+response.status);
+                        const data=await response.json(),tags=data.tags||[];
+                        if(!tags.length)throw e;
+                        const parsed=tags.length?await request("/parse_tags",{text:tags.map(t=>t.tag).join(", "),min_confidence:0,allow_unarchived:true}):{tags:[]};
+                        return {tags,rows:parsed.tags,semantic_ready:false};
+                    }
                 };
                 const archived=post._archiveHistory ? post :
                     (_lastArchiveImagePost&&Number(_lastArchiveImagePost.id)===pid?_lastArchiveImagePost:null);
@@ -5434,9 +5452,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         ...(post.large_url||post.sample_url||post.preview_url?[{url:_dbImageSource(post.large_url||post.sample_url||post.preview_url),label:"参照画像"}]:[])
                     ];
                 };
-                const fusionSlots=_tagFusionEnabled?[1,2,3].filter(slot=>[..._fusionSlots[slot]].some(id=>Number(id)===pid)):[];
-                const usageFor=categories=>deriveUsage(app.graph,node,fusionSlots.length&&categories?new Set(fusionSlots.flatMap(slot=>categories[String(slot)]||[])):null);
-                const handle=openHistoryTagEditorPanel({post,imageSources,usageFor,
+                const handle=openHistoryTagEditorPanel({post,imageSources,
                     translationFor:(tag,cn)=>animaTagTranslation(tag,cn||tagTranslations[tag]||_globalTagTranslations[tag]||""),
                     request,lookup,enableSemantic:async()=>{
                         const status=await fetch("/danbooru_anima/vec_status").then(r=>r.json());

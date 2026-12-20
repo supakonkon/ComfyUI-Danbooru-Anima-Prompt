@@ -43,8 +43,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate sidecar Compose
-        run: docker compose -f compose.wd14.yaml config --quiet
       - name: Build CPU-only WD14 image (no model download)
         run: docker build -t wd14-ci wd14_sidecar
       - name: Verify installed runtime and CPU provider

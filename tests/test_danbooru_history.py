@@ -45,7 +45,7 @@ class ArchiveTests(unittest.TestCase):
                      "large_file_url": "https://cdn.donmai.us/ref.png"}
         db = types.ModuleType("archive_test_pkg.danbooru_browser")
         db._get_post_cached = lambda pid: self.post
-        db.get_post_detail = lambda pid: self.post
+        db.get_post_detail = lambda pid, **kwargs: self.post
         db._post_from_selection = lambda hint,pid: None
         db.get_tag_categories_batch = lambda tags: {}
         db.classify_tags = lambda tags, categories: {k:list(tags) if k=="all" else [] for k in h._GROUPS}
@@ -59,7 +59,7 @@ class ArchiveTests(unittest.TestCase):
             for k,v in groups.items()})
         self.db = db
         sys.modules[db.__name__] = db
-        h._download = lambda url: self.raw if url else None
+        h._download = lambda url, **kwargs: self.raw if url else None
 
     def prompt(self):
         return {"87":{"class_type":"DanbooruBrowser","inputs":{
@@ -139,6 +139,24 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             h.update_tags(123, blacklist_add=["not_registered"])
 
+    def test_lexical_search_does_not_wait_for_semantic_model(self):
+        from archive_test_pkg import history_tag_search as search
+        ja = {"long_hair":"ロングヘアー", "hair_bow":"髪のリボン", "smile":"笑顔"}
+        names = set(ja)
+        model = types.SimpleNamespace(is_loaded=True)
+        model.semantic_search = lambda *a, **k: [{"name":"smile"}]
+        engine = types.ModuleType("archive_test_pkg.tag_engine")
+        engine.DanbooruTagger = types.SimpleNamespace(_instance=model)
+        with patch.dict(sys.modules, {engine.__name__:engine}), patch.object(
+                search, "_search_index", return_value=(names, ja, search._index(names, ja))):
+            with patch.object(model,"semantic_search",side_effect=AssertionError("lexical must not call embeddings")):
+                result = search.search("hair")
+                self.assertEqual({r["tag"] for r in result["tags"]}, {"long_hair","hair_bow"})
+                self.assertTrue(result["semantic_ready"])
+            result = search.search("hair", include_semantic=True)
+            self.assertEqual(result["tags"][-1]["tag"],"smile")
+            self.assertTrue(result["semantic"])
+
     def test_search_japanese_midword_and_multi_terms(self):
         from archive_test_pkg.history_tag_search import lexical_hits
         names = ["blue_hair","hair_bow","long_hair","dark_blue_eyes","blue","hairband"]
@@ -165,7 +183,7 @@ class ArchiveTests(unittest.TestCase):
         meta=h.read(123)
         self.assertEqual(meta["files"]["original"]["path"],meta["files"]["reference"]["path"])
         self.post = None
-        h._download = lambda url: None
+        h._download = lambda url, **kwargs: None
         p = self.prompt()
         pids, files2 = h.prepare_prompt(p)
         self.assertEqual(files,files2)
@@ -273,7 +291,7 @@ class ArchiveTests(unittest.TestCase):
         p["classifier"] = {"class_type":"DanbooruTagClassifier","inputs":{}}
         p["converter"] = {"class_type":"AnimaPromptConverter","inputs":{}}
         self.post = None
-        h._download = lambda url: None
+        h._download = lambda url, **kwargs: None
         h.prepare_prompt(p)
         data = json.loads(p["87"]["inputs"]["selection_data"])
         snapshot = data["_archive"]["_user_mappings"]
@@ -375,7 +393,7 @@ class ArchiveTests(unittest.TestCase):
         Image.new("RGB", (1200, 900), (10, 20, 30)).save(buf, "PNG")
         full = buf.getvalue()
         self.post.update(image_width=1200, image_height=900, md5=hashlib.md5(full).hexdigest())
-        h._download = lambda url: full if url == self.post["file_url"] else self.raw
+        h._download = lambda url, **kwargs: full if url == self.post["file_url"] else self.raw
         meta = h.prepare(123)
         self.assertEqual(meta["files"]["original"]["width"], 1200)
         self.assertEqual(meta["files"]["original"]["height"], 900)
@@ -392,6 +410,46 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(h.list_entries()[0]["original_saved"])
         self.assertEqual(h.list_entries()[0]["original_width"], 1200)
 
+    def test_buffered_donmai_response_and_repair_bypass_stale_cache(self):
+        import hashlib
+        # The real bridge response exposes content/status_code only; it has
+        # neither __enter__ nor iter_content. Exercise production _download.
+        out = BytesIO()
+        Image.new("RGB", (1200, 900), (11, 22, 33)).save(out, "PNG")
+        full = out.getvalue()
+        self.post.update(image_width=1200, image_height=900,
+                         md5=hashlib.md5(full).hexdigest())
+        self.db._cdn_cache_path = lambda url: str(self.root.parent / "stale.png")
+        (self.root.parent / "stale.png").write_bytes(self.raw)
+        calls = []
+        class Buffered:
+            status_code = 200
+            content = full
+        def get(url, **kwargs):
+            calls.append(url)
+            return Buffered()
+        self.db._CDN_SESSION = types.SimpleNamespace(get=get)
+        h.prepare(123)
+        h.record(["123"], "job:buffered")
+        before = h.read(123)
+        self.assertFalse(h.list_entries()[0]["original_saved"])
+        h._download = self.olddownload
+        self.assertEqual(h._download(self.post["file_url"]), self.raw)
+        result = h.repair_original(123)
+        self.assertTrue(result["original_saved"])
+        self.assertEqual(calls, [self.post["file_url"]])
+        self.assertEqual(h.read(123)["post"]["tag_string"], before["post"]["tag_string"])
+        self.assertEqual(h.read(123)["events"], before["events"])
+        self.assertEqual(h.archive_path(123, h.read(123)["files"]["original"]["path"]).read_bytes(), full)
+
+    def test_download_reports_http_failure(self):
+        self.db._cdn_cache_path = lambda url: str(self.root.parent / "missing.png")
+        self.db._CDN_SESSION = types.SimpleNamespace(get=lambda *a, **k:
+            types.SimpleNamespace(status_code=403, content=b"blocked"))
+        errors = []
+        self.assertIsNone(self.olddownload(self.post["file_url"], diagnostics=errors))
+        self.assertEqual(errors, ["CDN HTTP 403"])
+
     def test_missing_or_wrong_resolution_is_not_original_and_repair_preserves_history(self):
         import hashlib
         buf = BytesIO()
@@ -399,7 +457,7 @@ class ArchiveTests(unittest.TestCase):
         full = buf.getvalue()
         self.post.update(image_width=1200, image_height=900, md5=hashlib.md5(full).hexdigest())
         # A CDN response containing only a sample must not be labeled original.
-        h._download = lambda url: self.raw
+        h._download = lambda url, **kwargs: self.raw
         h.prepare(123)
         h.record(["123"], "job:old")
         h.update_tags(123, ["long_hair"], excluded_tags=["test"])
@@ -414,7 +472,7 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             h.repair_original(123)
         self.assertEqual(h.read(123), before)
-        h._download = lambda url: full if url == self.post["file_url"] else self.raw
+        h._download = lambda url, **kwargs: full if url == self.post["file_url"] else self.raw
         repaired = h.repair_original(123)
         self.assertTrue(repaired["original_saved"])
         after = h.read(123)

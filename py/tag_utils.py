@@ -245,10 +245,10 @@ def count_posts(tags, rating=None):
     return 0
 
 
-def get_post_detail(post_id):
+def get_post_detail(post_id, fresh=False):
     """获取单帖完整信息（含 tags 和 tag_string_*），带缓存"""
     cache_key = f"post:{post_id}"
-    cached = _cache_get(cache_key)
+    cached = None if fresh else _cache_get(cache_key)
     if cached:
         return cached
 
@@ -651,3 +651,4 @@ def rank_cn_hits(query, cn_index, char_index, limit=50):
         if len(out) >= limit:
             break
     return out
+

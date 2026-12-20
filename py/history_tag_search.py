@@ -1,6 +1,7 @@
 """History candidate search across English tags and the shipped Japanese labels."""
 import json
 import re
+import sys
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
@@ -55,16 +56,19 @@ def _search_index():
     return names, ja, _index(names, ja)
 
 
-def search(query):
+def search(query, include_semantic=False):
     names, ja, index = _search_index()
     found = _rank(query, index, limit=80)
+    module = sys.modules.get(__package__ + ".tag_engine")
+    tagger_type = getattr(module, "DanbooruTagger", None)
+    instance = getattr(tagger_type, "_instance", None)
+    ready = bool(instance and instance.is_loaded)
     semantic = False
-    if query.strip():
+    if include_semantic and query.strip():
         # Reuse an already-loaded semantic index; never trigger a large
         # embedding build from an interactive keystroke.
         try:
-            from .tag_engine import DanbooruTagger
-            tagger = DanbooruTagger._instance
+            tagger = instance
             if tagger and tagger.is_loaded:
                 semantic = True
                 seen = {r["tag"] for r in found}
@@ -75,4 +79,4 @@ def search(query):
                         seen.add(tag)
         except Exception:
             semantic = False
-    return {"tags": found, "semantic": semantic}
+    return {"tags": found, "semantic": semantic, "semantic_ready": ready}

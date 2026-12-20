@@ -3,18 +3,55 @@
 Optional sidecar for the history editor. The UI does not need a Modal GPU,
 cloud inference service, torch or ComfyUI runtime in the tagger container.
 
-## TrueNAS
+## TrueNAS / Dockge
 
-The sidecar shares the `gluetun_tw` network namespace with `comfy_modal`.
-Only `127.0.0.1:8190` is bound; no published port or archive mount is needed.
-Model assets live in `/mnt/HGST_4T/Models/image/wd14` (UID/GID 3000).
-Run from the host after updating the custom node checkout:
+Add the following service **inside the existing `comfy_modal` Dockge
+stack's `services:`**, beside `comfy_modal`. Do not launch a separate
+Compose project. Preserve the existing application service and mounts.
+The same network namespace allows the ComfyUI process to contact the
+sidecar at `127.0.0.1:8190` without publishing a port.
+
+Create the model directory once with UID/GID 3000:
 
 ```sh
 sudo install -d -m 0755 -o 3000 -g 3000 /mnt/HGST_4T/Models/image/wd14
-sudo docker compose -f /mnt/Airiel/docker/comfy_modal/custom_nodes/ComfyUI-Danbooru-Anima-Prompt/compose.wd14.yaml up -d --build
-sudo docker logs -f comfy_wd14
 ```
+
+```yaml
+  wd14:
+    image: local/danbooru-wd14:eva02-cpu
+    pull_policy: build
+    build:
+      context: /mnt/Airiel/docker/comfy_modal/custom_nodes/ComfyUI-Danbooru-Anima-Prompt/wd14_sidecar
+      dockerfile: Dockerfile
+    container_name: comfy_wd14
+    restart: unless-stopped
+    user: "3000:3000"
+    network_mode: container:gluetun_tw
+    cap_drop: [ALL]
+    environment:
+      TZ: Asia/Tokyo
+      PYTHONUNBUFFERED: "1"
+      HF_HOME: /models
+      WD14_MODEL_PROFILE: eva02
+      WD14_BACKEND: cpu
+      WD14_THREADS: "4"
+    volumes:
+      - type: bind
+        source: /mnt/HGST_4T/Models/image/wd14
+        target: /models
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8190/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+```
+
+Save and deploy the existing stack in Dockge. The `wd14` service appears
+in the same stack with separate status and logs. The stack does not need
+a second Compose file.
 
 Use **WD14 推論** in the tag editor. The first request downloads
 `SmilingWolf/wd-eva02-large-tagger-v3` model and labels from Hugging Face
