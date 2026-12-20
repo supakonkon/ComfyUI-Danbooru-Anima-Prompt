@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install CPU-only archive dependency
-        run: pip install Pillow
+        run: pip install Pillow requests
       - name: Compile Python source
         run: python -m compileall -q py tests
       - name: Archive and integrated history regression (offline)
@@ -29,6 +29,8 @@ jobs:
           bash .github/ci-offline.sh python tests/test_modal_history.py
           bash .github/ci-offline.sh python tests/test_reference_switches.py
           bash .github/ci-offline.sh python tests/test_default_mapping_sync.py
+          bash .github/ci-offline.sh python tests/test_spc_tags.py
 
       - name: Preset list UI contract (offline)
         run: node --test tests/test_preset_lists.cjs
+

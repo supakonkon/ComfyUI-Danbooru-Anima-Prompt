@@ -1,9 +1,11 @@
 """NAS-owned Danbooru usage archive. No dependency on Modal storage."""
 import hashlib
 import json
+import math
 import os
 import re
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -318,8 +320,244 @@ def selected(prompt):
         yield ins, data, settings, items
 
 
+_MAX_MANUAL_TAGS = 200
+_MAX_PASTE = 100_000
+_SCORE = r"(?:\d+(?:\.\d+)?|\.\d+)%?"
+
+
+def _manual_group_data(tags):
+    from . import tag_db
+    from .tag_utils import classify_tags
+    return classify_tags(tags, tag_db.batch_lookup(tags))
+
+
+def merged_groups(meta, base=None):
+    """Copy authoritative groups; classify only additions via the local DB."""
+    from .user_tag_config import normalize_tag
+    original = base if base is not None else meta.get("classified", {})
+    result = {k: list(original.get(k, [])) for k in _GROUPS}
+    seen = {normalize_tag(t) for t in result["all"]}
+    additions = []
+    for raw in meta.get("manual_tags", []):
+        tag = normalize_tag(raw)
+        if tag and tag not in seen:
+            seen.add(tag)
+            additions.append(tag)
+    if additions:
+        extra = _manual_group_data(additions)
+        for k in _GROUPS:
+            result[k].extend(extra[k])
+    return result
+
+
+def _is_score(value):
+    return bool(re.fullmatch(_SCORE, value) and
+                (value.endswith("%") or float(value) <= 1))
+
+
+def _tokens(text):
+    """Recognize tab-separated confidence columns before splitting delimiters."""
+    from . import tag_db
+    from .user_tag_config import normalize_tag
+    text = unicodedata.normalize("NFKC", text).strip()
+    if not re.search(r"[,、;\t\r\n]", text):
+        words = text.split()
+        # A decorated/scored/sidebar row is one record, not a tag list.
+        if len(words) >= 2 and not (text.startswith("?") or re.search(r":\s*" + _SCORE + r"$|\s+\(" + _SCORE + r"\)$", text)):
+            normalized = [normalize_tag(w) for w in words]
+            hits = tag_db.batch_lookup(normalized)
+            if any("_" in w for w in words) or len(hits) / len(words) >= 0.5:
+                return [(w, None) for w in words]
+        return [(text, None)]
+    out = []
+    for line in re.split(r"[,、;\r\n]+", text):
+        cols = [c.strip() for c in line.split("\t") if c.strip()]
+        i = 0
+        while i < len(cols):
+            if i + 1 < len(cols):
+                a, b = cols[i:i+2]
+                if _is_score(a) and not _is_score(b):
+                    out.append((b, a))
+                    i += 2
+                    continue
+                if _is_score(b) and not _is_score(a):
+                    out.append((a, b))
+                    i += 2
+                    continue
+            out.append((cols[i], None))
+            i += 1
+    return out
+
+
+def _parse_token(raw, score=None):
+    from .user_tag_config import normalize_tag
+    raw = raw.strip()
+    if raw.startswith("?"):
+        raw = re.sub(r"\s+\d+(?:[.,]\d+)?[kKmMbB]?\s*$", "", raw[1:].strip())
+    match = re.search(r"\s+\((" + _SCORE + r")\)$", raw)
+    if not match and not raw.startswith("("):
+        match = re.search(r":\s*(" + _SCORE + r")$", raw)
+    if match:
+        value = match[1]
+        if value.endswith("%") or float(value) <= 1:
+            score = value if score is None else score
+        raw = raw[:match.start()].strip()
+    while len(raw) >= 2 and (raw[0], raw[-1]) in (("(", ")"), ("[", "]"), ("{", "}")):
+        raw = raw[1:-1].strip()
+        raw = re.sub(r":\s*-?\d+(?:\.\d+)?$", "", raw).strip()
+    tag = normalize_tag(raw)
+    confidence = None if score is None else float(score.rstrip("%")) / (100 if score.endswith("%") else 1)
+    if confidence is not None and not math.isfinite(confidence):
+        confidence = -1.0
+    return tag, confidence
+
+
+def _valid_manual_tag(tag):
+    return bool(tag and len(tag) <= 256 and not re.search(r"[,;、\s\x00-\x1f\x7f]", tag)
+                and not tag.startswith("rating:"))
+
+
+def _describe_tags(meta, candidates, min_confidence=0.35):
+    from . import danbooru_browser as db, tag_db, user_tag_config as cfg
+    from .tag_classifier import classify_general
+    from .tag_utils import classify_tag
+    if not candidates:
+        return []
+    tags = list(dict.fromkeys(t for t, _ in candidates if _valid_manual_tag(t)))
+    categories = tag_db.batch_lookup(tags)
+    existing = {cfg.normalize_tag(t) for t in (meta.get("post") or {}).get("tag_string", "").split()}
+    manual = set(meta.get("manual_tags", []))
+    original_groups = {cfg.normalize_tag(t): k for k in _GROUPS if k != "all"
+                       for t in meta.get("classified", {}).get(k, [])}
+    blacklist = db._get_blacklist_set()
+    # The exact same filter is used on all output paths.
+    allowed = set(db.DanbooruBrowser._filter_groups({"all": tags}, blacklist)["all"])
+    snapshot = cfg.snapshot()
+    overrides = {cfg.normalize_tag(t): c for t, c in snapshot["mappings"].items()}
+    auto, _ = classify_general(tags, {"mappings": {}, "patterns": snapshot["patterns"]})
+    auto_by_tag = {t: k for k, values in auto.items() for t in values}
+    rows = []
+    seen = set()
+    for tag, confidence in candidates:
+        if not tag or tag in seen:
+            continue
+        seen.add(tag)
+        group = original_groups.get(tag) or classify_tag(tag, categories.get(tag))
+        if tag.startswith("rating:"):
+            status = "rating"
+        elif not _valid_manual_tag(tag):
+            status = "invalid"
+        elif tag not in allowed:
+            status = "blacklisted"
+        elif tag in existing:
+            status = "exists_in_post"
+        elif tag in manual:
+            status = "exists_in_manual"
+        elif confidence is not None and (not 0 <= confidence <= 1 or confidence < min_confidence):
+            status = "low_confidence"
+        else:
+            status = "ok"
+        rows.append({"tag": tag, "is_danbooru": tag in categories, "top_group": group,
+                     "auto_sub_category": auto_by_tag.get(tag) if group == "general" else None,
+                     "current_override": overrides.get(tag) if group == "general" else None,
+                     "confidence": confidence, "status": status})
+    return rows
+
+
+def parse_tags(pid, text="", min_confidence=0.35, include_existing=False, single=False):
+    if not isinstance(text, str) or len(text) > _MAX_PASTE:
+        raise ValueError("Invalid paste text")
+    threshold = float(min_confidence)
+    if not 0 <= threshold <= 1:
+        raise ValueError("Invalid confidence threshold")
+    with _LOCK:
+        meta = read(pid)
+        if not meta:
+            raise FileNotFoundError("History post not found")
+        candidates = [_parse_token(t, s) for t, s in ([(text, None)] if single else _tokens(text))]
+        if include_existing:
+            candidates = [(t, None) for t in (meta.get("post") or {}).get("tag_string", "").split()] + [
+                (t, None) for t in meta.get("manual_tags", [])] + candidates
+        return _describe_tags(meta, candidates, threshold)
+
+
+def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_revision=None):
+    from . import user_tag_config as cfg
+    if mode not in ("upsert", "replace", "remove"):
+        raise ValueError("Invalid manual tag update mode")
+    if manual_tags is None:
+        manual_tags = []
+    if not isinstance(manual_tags, list) or len(manual_tags) > _MAX_MANUAL_TAGS or not all(isinstance(t, str) for t in manual_tags):
+        raise ValueError("Invalid manual tag list (maximum 200)")
+    if overrides is None:
+        overrides = {}
+    if not isinstance(overrides, dict) or len(overrides) > 2000:
+        raise ValueError("Invalid override map")
+    with _LOCK, cfg.LOCK:
+        meta = read(pid)
+        if not meta:
+            raise FileNotFoundError("History post not found")
+        revision = int(meta.get("manual_revision", 0))
+        if expected_revision is not None and expected_revision != revision:
+            raise RuntimeError("History tags changed; reload before saving")
+        old = list(meta.get("manual_tags", []))
+        names = list(dict.fromkeys(cfg.normalize_tag(t) for t in manual_tags))
+        rows = _describe_tags(meta, [(t, None) for t in names])
+        if mode == "remove":
+            result = [t for t in old if t not in names]
+        else:
+            if any(r["status"] not in ("ok", "exists_in_post", "exists_in_manual") and r["tag"] not in old for r in rows):
+                raise ValueError("Invalid or blacklisted manual tag")
+            additions = [r["tag"] for r in rows if r["status"] in ("ok", "exists_in_manual") or r["tag"] in old]
+            result = list(dict.fromkeys((old if mode == "upsert" else []) + additions))
+        if len(result) > _MAX_MANUAL_TAGS:
+            raise ValueError("Maximum 200 manual tags")
+        allowed_tags = set(result) | {cfg.normalize_tag(t) for t in (meta.get("post") or {}).get("tag_string", "").split()}
+        changes = {}
+        override_rows = {r["tag"]: r for r in _describe_tags(meta,
+            [(cfg.normalize_tag(t), None) for t in overrides])} if overrides else {}
+        for tag, category in overrides.items():
+            key = cfg.normalize_tag(tag)
+            if key not in allowed_tags:
+                raise ValueError("Override requires an original or registered tag")
+            category = "body_features" if category == "body_feature" else category
+            if category is not None and category not in cfg.CATEGORIES:
+                raise ValueError("Invalid subcategory")
+            desc = override_rows.get(key, {})
+            if desc.get("top_group") != "general" or desc.get("status") in ("blacklisted", "invalid", "rating"):
+                raise ValueError("Only eligible general tags may be overridden")
+            changes[key] = category
+        if changes:
+            cfg.update_mappings(changes)
+        if result != old or changes:
+            meta["manual_tags"] = result
+            meta["manual_revision"] = revision + 1
+            meta["manual_updated_at"] = now()
+            _save(meta)
+            cfg.clear_browser_cache()
+        return _list_entry(meta)
+
+
+def selection_revision(selection_data, fusion="{}"):
+    """Detect edits even when a saved workflow or another tab has stale widgets."""
+    try:
+        prompt = {"browser": {"class_type": "DanbooruBrowser", "inputs": {
+            "selection_data": selection_data, "_tag_fusion": fusion}}}
+        revisions = []
+        for _, _, _, items in selected(prompt):
+            revisions.extend((pid, (read(pid) or {}).get("manual_revision", 0)) for pid in items)
+        return sorted(revisions)
+    except (TypeError, ValueError):
+        return []
+
+
 def prepare_prompt(prompt):
     """Attach exact archive paths and saved tag groups to the outgoing API prompt."""
+    from . import user_tag_config as cfg, danbooru_browser as db
+    user_mappings = cfg.snapshot()
+    for node in prompt.values():
+        if isinstance(node, dict) and node.get("class_type") in ("DanbooruTagClassifier", "AnimaPromptConverter"):
+            node.setdefault("inputs", {})["_user_mappings"] = json.dumps(user_mappings, ensure_ascii=False)
     pids = set()
     files = set()
     for ins, data, settings, items in selected(prompt):
@@ -334,12 +572,13 @@ def prepare_prompt(prompt):
                 chosen = candidates.get("reference") or candidates.get("original")
             if not _valid_file(pid, chosen):
                 chosen = candidates.get("original")
-            entry = {"groups": meta["classified"], "path": None}
+            entry = {"groups": db.DanbooruBrowser._filter_groups(merged_groups(meta), db._get_blacklist_set()), "path": None}
             if data.get("image_connected", True):
                 entry["path"] = chosen["path"]
                 files.add(chosen["path"])
             archives[pid] = entry
         if archives:
+            archives["_user_mappings"] = user_mappings
             data["_archive"] = archives
         ins["selection_data"] = json.dumps(data, ensure_ascii=False)
     return sorted(pids), sorted(files)
@@ -363,6 +602,19 @@ def archived_result(pid, entry, skip_image=False):
     return db._tensor_from_image_bytes(path.read_bytes()), groups
 
 
+def _list_entry(meta):
+    post = meta.get("post") or {}
+    files = meta.get("files") or {}
+    return {"id": meta["id"], "tags": post.get("tag_string", ""),
+            "file_url": post.get("file_url", ""), "large_url": post.get("large_file_url", ""),
+            "preview_url": post.get("preview_file_url", ""),
+            "classified": merged_groups(meta), "manual_tags": list(meta.get("manual_tags", [])),
+            "manual_revision": meta.get("manual_revision", 0),
+            "first_used": meta.get("first_used"), "last_used": meta.get("last_used"),
+            "use_count": meta.get("use_count", 0),
+            "original_saved": _valid_file(meta["id"], files.get("original"))}
+
+
 def list_entries(query=""):
     if not root().is_dir():
         return []
@@ -375,17 +627,10 @@ def list_entries(query=""):
         if not meta or not meta.get("use_count"):
             continue
         post = meta.get("post") or {}
-        haystack = (str(meta["id"]) + " " + post.get("tag_string", "")).casefold()
-        if not all(t in haystack for t in terms):
-            continue
-        files = meta.get("files") or {}
-        out.append({"id": meta["id"], "tags": post.get("tag_string", ""),
-                    "file_url": post.get("file_url", ""),
-                    "large_url": post.get("large_file_url", ""),
-                    "preview_url": post.get("preview_file_url", ""),
-                    "classified": meta.get("classified", {}),
-                    "first_used": meta.get("first_used"), "last_used": meta.get("last_used"),
-                    "use_count": meta["use_count"], "original_saved": _valid_file(meta["id"], files.get("original"))})
+        haystack = (str(meta["id"]) + " " + post.get("tag_string", "") + " " +
+                    " ".join(meta.get("manual_tags", []))).casefold()
+        if all(t in haystack for t in terms):
+            out.append(_list_entry(meta))
     return sorted(out, key=lambda m: m.get("last_used") or "", reverse=True)
 
 
@@ -467,6 +712,35 @@ def register_routes(routes):
         except (OSError, ValueError, KeyError, TypeError):
             return web.Response(status=404)
 
+    async def edit_request(request, operation):
+        if request.content_type != "application/json":
+            return web.json_response({"success": False, "error": "JSON required"}, status=415)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("Invalid JSON body")
+            pid = pid_of(request.match_info["pid"])
+            result = await asyncio.to_thread(operation, pid, body)
+            return web.json_response({"success": True, **result})
+        except FileNotFoundError:
+            return web.json_response({"success": False, "error": "History post not found"}, status=404)
+        except (ValueError, TypeError) as exc:
+            return web.json_response({"success": False, "error": str(exc)}, status=400)
+        except RuntimeError as exc:
+            return web.json_response({"success": False, "error": str(exc)}, status=409)
+        except OSError:
+            return web.json_response({"success": False, "error": "Unable to update tags"}, status=500)
+
+    @routes.post("/danbooru_anima/history/{pid}/parse_tags")
+    async def history_parse_tags(request):
+        return await edit_request(request, lambda pid, b: {"tags": parse_tags(
+            pid, b.get("text", ""), b.get("min_confidence", 0.35), b.get("include_existing", False), b.get("single", False))})
+
+    @routes.post("/danbooru_anima/history/{pid}/tags")
+    async def history_tags(request):
+        return await edit_request(request, lambda pid, b: {"item": update_tags(
+            pid, b.get("manual_tags"), b.get("overrides"), b.get("mode", "upsert"), b.get("expected_revision"))})
+
     @routes.post("/danbooru_anima/history/{pid}/remove")
     async def history_remove(request):
         if request.content_type != "application/json":
@@ -493,3 +767,4 @@ def register_routes(routes):
             finally:
                 _IMPORT_LOCK.release()
         return web.json_response(await asyncio.to_thread(run))
+

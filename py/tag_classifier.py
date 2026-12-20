@@ -12,6 +12,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from .tag_utils import get_tag_categories_batch, classify_tags
+from . import user_tag_config as user_config
 
 
 def _my_dir():
@@ -35,13 +36,9 @@ def _load_tag_groups():
 
 
 def _load_user_mappings():
-    fp = os.path.join(_my_dir(), "user_tag_mappings.json")
-    if not os.path.isfile(fp):
-        return {}
     try:
-        with open(fp, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+        return user_config.read(user_config.MAP_FILE)
+    except (OSError, ValueError):
         return {}
 
 
@@ -151,13 +148,9 @@ def _pattern_match(tag):
 
 
 def _load_pattern_rules():
-    fp = os.path.join(_my_dir(), "user_tag_patterns.json")
-    if not os.path.isfile(fp):
-        return {}
     try:
-        with open(fp, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
+        return user_config.read(user_config.PATTERN_FILE)
+    except (OSError, ValueError):
         return {}
 
 
@@ -267,17 +260,22 @@ def default_mappings_status():
             "user_overrides": direct, "pattern_overrides": patterned}
 
 
-def classify_general(tags):
+def classify_general(tags, _user_mappings=None):
     tag_to_groups, _group_to_tags, group_bucket = _load_tag_groups()
     bucket_of = _bucket_map(group_bucket)
-    user_map = _load_user_mappings()
-    pattern_rules = _load_pattern_rules()
+    supplied = user_config.decode_snapshot(_user_mappings) if _user_mappings is not None else None
+    if supplied is None:
+        with user_config.LOCK:
+            supplied = {"mappings": _load_user_mappings(), "patterns": _load_pattern_rules()}
+    user_map = {user_config.normalize_tag(k): v for k, v in supplied["mappings"].items()}
+    pattern_rules = {user_config.normalize_tag(k): v for k, v in supplied["patterns"].items()}
     default_map = _load_default_mappings()
     result = {k: [] for k in ALL_SUB_KEYS}
     uncategorized = []
     for tag in tags:
-        if tag in user_map:
-            cat = user_map[tag]
+        key = user_config.normalize_tag(tag)
+        if key in user_map:
+            cat = user_map[key]
             if cat in result:
                 result[cat].append(tag)
             else:
@@ -287,7 +285,7 @@ def classify_general(tags):
         # 批量模式规则：tag 包含 keyword → 归入对应分类
         matched = False
         if pattern_rules:
-            t_lower = tag.lower()
+            t_lower = key
             for keyword, cat in pattern_rules.items():
                 if keyword in t_lower and cat in result:
                     result[cat].append(tag)
@@ -295,11 +293,11 @@ def classify_general(tags):
                     break
         if matched:
             continue
-        picked = default_map.get(tag) or _pick_bucket(tag_to_groups.get(tag, []), bucket_of)
+        picked = default_map.get(key) or _pick_bucket(tag_to_groups.get(key, []), bucket_of)
         if picked:
             result[picked].append(tag)
             continue
-        cat = _pattern_match(tag)
+        cat = _pattern_match(key)
         if cat:
             result[cat].append(tag)
         else:
@@ -334,6 +332,7 @@ class DanbooruTagClassifier:
             "optional": {
                 "启用API查询": ("BOOLEAN", {"default": True}),
                 "使用本地数据库": ("BOOLEAN", {"default": True}),
+                "_user_mappings": ("STRING", {"default": "{}"}),
             }
         }
 
@@ -354,7 +353,7 @@ class DanbooruTagClassifier:
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
-        return default_mappings_revision()
+        return default_mappings_revision() + "|" + user_config.revision(kwargs.get("_user_mappings"))
 
     @classmethod
     def VALIDATE_INPUTS(cls, 分类模式="Danbooru"):
@@ -362,11 +361,11 @@ class DanbooruTagClassifier:
             return True
         return "Unknown tag source"
 
-    def classify(self, 原始标签="", 分类模式="Danbooru", 启用API查询=True, 使用本地数据库=True):
+    def classify(self, 原始标签="", 分类模式="Danbooru", 启用API查询=True, 使用本地数据库=True, _user_mappings=None):
         if not 原始标签 or not 原始标签.strip():
             return ("",) * 14
 
-        tags = re_split_tags(原始标签)
+        tags = [user_config.normalize_tag(t) for t in re_split_tags(原始标签)]
         is_gel = 分类模式 in ("G站模式", "Gelbooru")
 
         category_map = {}
@@ -389,18 +388,22 @@ class DanbooruTagClassifier:
             except Exception:
                 pass
 
+        elif 使用本地数据库:
+            from . import tag_db
+            category_map = tag_db.batch_lookup(tags)
+
         base = classify_tags(tags, category_map)
 
         if is_gel:
             from .gelbooru_browser import classify_general_gelbooru
-            sub, uncategorized = classify_general(base.get("general", []))
+            sub, uncategorized = classify_general(base.get("general", []), _user_mappings)
             if uncategorized:
                 gel_sub, gel_left = classify_general_gelbooru(uncategorized)
                 for key in ALL_SUB_KEYS:
                     sub[key].extend(gel_sub.get(key, []))
                 uncategorized = gel_left
         else:
-            sub, uncategorized = classify_general(base.get("general", []))
+            sub, uncategorized = classify_general(base.get("general", []), _user_mappings)
 
         return (
             ", ".join(base.get("all", [])),
@@ -422,3 +425,4 @@ class DanbooruTagClassifier:
 
 NODE_CLASS_MAPPINGS = {"DanbooruTagClassifier": DanbooruTagClassifier}
 NODE_DISPLAY_NAME_MAPPINGS = {"DanbooruTagClassifier": "🏷 标签分类器 (Tag Classifier)"}
+

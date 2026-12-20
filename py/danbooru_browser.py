@@ -2237,6 +2237,7 @@ _PORT_UNCLASSIFIED = "未分类标签"
 
 # 融合模式子分类需要的函数
 from .tag_classifier import classify_general, _load_tag_groups, default_mappings_revision
+from . import user_tag_config as user_config
 
 # The source metadata remains intact. These exclusions apply only to node output.
 # Keep a fallback for dictionary entries not detectable by the lexical rule.
@@ -2306,16 +2307,17 @@ class DanbooruBrowser:
             blacklist = (load_settings().get("blacklist_tags", "") or "").strip()
         except Exception:
             pass
-        return f"{selection_data}|{node_settings}|{fusion}|{blacklist}|{fingerprint}|{default_mappings_revision()}"
+        manual_revision = history.selection_revision(selection_data, fusion)
+        return f"{selection_data}|{node_settings}|{fusion}|{blacklist}|{fingerprint}|{default_mappings_revision()}|{user_config.revision()}|{manual_revision}"
 
     @staticmethod
     def _filter_groups(groups, blacklist_set):
         """从所有分类组中移除黑名单标签"""
         def keep(tag):
-            normalized = tag.strip().lower().replace(" ", "_")
+            normalized = user_config.normalize_tag(tag)
             return (normalized not in blacklist_set
                     and not _CENSORSHIP_WORDS.intersection(normalized.split("_")))
-        filtered = {k: [t for t in v if keep(t)] for k, v in groups.items()}
+        filtered = {k: list(dict.fromkeys(user_config.normalize_tag(t) for t in v if keep(t))) for k, v in groups.items()}
         if "all" in groups:
             before, after = len(groups["all"]), len(filtered["all"])
             print(f"[DanbooruAnima] tag integrity: source={before}, output={after}, excluded={before-after}", flush=True)
@@ -2341,6 +2343,7 @@ class DanbooruBrowser:
         if not post:
             raise RuntimeError("Complete Danbooru post metadata unavailable")
         groups, _ = _classify_post_tags(post)
+        groups = history.merged_groups(history.read(post_id) or {}, groups)
         groups = self._filter_groups(groups, blacklist_set)
 
         if skip_image:
@@ -2381,6 +2384,8 @@ class DanbooruBrowser:
                     history.record(pids, "local:" + uuid.uuid4().hex)
             except Exception as exc:
                 print(f"[Danbooru history] Local archive failed: {exc}")
+
+        user_mappings = archive.get("_user_mappings")
 
         # 从 node_settings 解析 original_resolution
         try:
@@ -2437,7 +2442,7 @@ class DanbooruBrowser:
                         # 1号：quality_meta + count + general 的子集（pose/expression/background/other）
                         result_groups["quality_meta"].extend(groups.get("quality_meta", []))
                         result_groups["count"].extend(groups.get("count", []))
-                        sub, uncat = classify_general(general_tags)
+                        sub, uncat = classify_general(general_tags, user_mappings)
                         for bk in ("pose", "expression", "background", "other"):
                             _sub_buckets[bk].extend(sub.get(bk, []))
                         _uncategorized.extend(uncat)
@@ -2445,7 +2450,7 @@ class DanbooruBrowser:
                         # 2号：character + series + body_features + clothing + accessories
                         result_groups["character"].extend(groups.get("character", []))
                         result_groups["series"].extend(groups.get("series", []))
-                        sub, uncat = classify_general(general_tags)
+                        sub, uncat = classify_general(general_tags, user_mappings)
                         for bk in ("body_features", "clothing", "accessories"):
                             _sub_buckets[bk].extend(sub.get(bk, []))
                         _uncategorized.extend(uncat)

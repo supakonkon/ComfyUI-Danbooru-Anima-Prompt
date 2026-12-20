@@ -7,6 +7,7 @@ import json
 import os
 from server import PromptServer
 from aiohttp import web
+from . import user_tag_config as cfg
 
 _USER_MAP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_tag_mappings.json")
 _RULE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_tag_patterns.json")
@@ -27,8 +28,7 @@ def _load_map():
 
 
 def _save_map(data):
-    with open(_USER_MAP_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    cfg.write(_USER_MAP_FILE, data)
 
 
 def _load_rules():
@@ -42,8 +42,7 @@ def _load_rules():
 
 
 def _save_rules(data):
-    with open(_RULE_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    cfg.write(_RULE_FILE, data)
 
 
 def register_routes():
@@ -65,11 +64,12 @@ def register_routes():
             mappings = data.get("mappings", {})
             if not mappings:
                 return web.json_response({"success": True, "count": 0})
-            old = _load_map()
-            for tag, cat in mappings.items():
-                if cat in _CATEGORIES:
-                    old[tag] = cat
-            _save_map(old)
+            with cfg.LOCK:
+                old = _load_map()
+                for tag, cat in mappings.items():
+                    if cat in _CATEGORIES:
+                        old[cfg.normalize_tag(tag)] = cat
+                _save_map(old)
             return web.json_response({"success": True, "count": len(mappings)})
         except Exception as e:
             return web.json_response({"success": False, "error": str(e)}, status=500)
@@ -89,9 +89,10 @@ def register_routes():
                 return web.json_response({"success": False, "error": "关键词至少 2 个字符"}, status=400)
             if category not in _CATEGORIES:
                 return web.json_response({"success": False, "error": f"无效分类: {category}"}, status=400)
-            rules = _load_rules()
-            rules[keyword] = category
-            _save_rules(rules)
+            with cfg.LOCK:
+                rules = _load_rules()
+                rules[cfg.normalize_tag(keyword)] = category
+                _save_rules(rules)
             return web.json_response({"success": True, "keyword": keyword, "category": category})
         except Exception as e:
             return web.json_response({"success": False, "error": str(e)}, status=500)
@@ -102,10 +103,11 @@ def register_routes():
         try:
             data = await request.json()
             keyword = data.get("keyword", "")
-            rules = _load_rules()
-            if keyword in rules:
-                del rules[keyword]
-                _save_rules(rules)
+            with cfg.LOCK:
+                rules = _load_rules()
+                if keyword in rules:
+                    del rules[keyword]
+                    _save_rules(rules)
             return web.json_response({"success": True})
         except Exception as e:
             return web.json_response({"success": False, "error": str(e)}, status=500)
@@ -131,16 +133,17 @@ def register_routes():
             mode = body.get("mode", "merge")
             imported_mappings = data.get("mappings", {})
             imported_patterns = data.get("patterns", {})
-            if mode == "overwrite":
-                _save_map(imported_mappings)
-                _save_rules(imported_patterns)
-            else:
-                old_map = _load_map()
-                old_map.update(imported_mappings)
-                _save_map(old_map)
-                old_rules = _load_rules()
-                old_rules.update(imported_patterns)
-                _save_rules(old_rules)
+            with cfg.LOCK:
+                if mode == "overwrite":
+                    _save_map(imported_mappings)
+                    _save_rules(imported_patterns)
+                else:
+                    old_map = _load_map()
+                    old_map.update(imported_mappings)
+                    _save_map(old_map)
+                    old_rules = _load_rules()
+                    old_rules.update(imported_patterns)
+                    _save_rules(old_rules)
             return web.json_response({
                 "success": True,
                 "mappings_count": len(imported_mappings),
@@ -187,7 +190,7 @@ class TagMapper:
                 if t:
                     _current_tags.append(t)
 
-        data = _load_map()
+        changes = {}
         mapped_this_run = 0
         remaining = []
 
@@ -200,15 +203,18 @@ class TagMapper:
                 tag = tag.strip()
                 cat = cat.strip().lower()
                 if tag and cat in _CATEGORIES:
-                    data[tag] = cat
+                    changes[cfg.normalize_tag(tag)] = cat
                     mapped_this_run += 1
                 elif tag:
                     remaining.append(tag)
             else:
                 remaining.append(line)
 
-        if mapped_this_run > 0:
-            _save_map(data)
+        with cfg.LOCK:
+            data = _load_map()
+            if mapped_this_run > 0:
+                data.update(changes)
+                _save_map(data)
 
         total = len(data)
         status = f"✅ 本次映射 {mapped_this_run} 个标签（共 {total} 条映射）"
@@ -217,3 +223,4 @@ class TagMapper:
 
 NODE_CLASS_MAPPINGS = {"TagMapper": TagMapper}
 NODE_DISPLAY_NAME_MAPPINGS = {"TagMapper": "标签映射器 (Tag Mapper)"}
+

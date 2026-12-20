@@ -9,7 +9,8 @@ Noob/CKNoob模式：艺术家标签不加 @（检测到@自动去除），顺序
 """
 
 # ── 复用标签分类器的子分类逻辑（tag_groups.json + 后缀规则） ──
-from .tag_classifier import classify_general, ALL_SUB_KEYS
+from .tag_classifier import classify_general, ALL_SUB_KEYS, default_mappings_revision
+from . import user_tag_config as user_config
 
 # Noob 模式的子分类→排序映射
 # 场景/其他=0, 动作=1, 表情=2, 服装=3, 配饰=4
@@ -102,8 +103,13 @@ class PromptCombinator:
                     "label_off": "由模型模式控制"
                 }),
                 "separator": ("STRING", {"default": ", "}),
-            }
+            },
+            "optional": {"_user_mappings": ("STRING", {"default": "{}"})},
         }
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return default_mappings_revision() + "|" + user_config.revision(kwargs.get("_user_mappings"))
 
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("prompt",)
@@ -183,7 +189,7 @@ class PromptCombinator:
                 series_tags="", artist_tags="", general_tags="",
                 model_type="Anima", underscore_mode="转空格", escape_parens=True,
                 artist_at_prefix=False, separator=", ",
-                time_tag="year 2025", safety_tag="(无)", meta_tags=""):
+                time_tag="year 2025", safety_tag="(无)", meta_tags="", _user_mappings=None):
 
         # 0. 质量框为空时自动填充模型预制词
         if not quality_meta_tags or not quality_meta_tags.strip():
@@ -214,7 +220,7 @@ class PromptCombinator:
                 q_meta.append(safety_tag)
             # 用 classify_general 一次分类所有 general tag
             if g_tags:
-                cat_result, uncat = classify_general(g_tags)
+                cat_result, uncat = classify_general(g_tags, _user_mappings)
                 # 建立 tag → 优先级 映射
                 tag_order = {}
                 for cat_name, tags in cat_result.items():
@@ -268,3 +274,4 @@ NODE_CLASS_MAPPINGS = {
 NODE_DISPLAY_NAME_MAPPINGS = {
     "AnimaPromptConverter": "提示词组合器",
 }
+

@@ -4,6 +4,7 @@
 import os, json, zipfile, io, re, time
 from server import PromptServer
 from aiohttp import web
+from . import user_tag_config as cfg
 
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BG_DIR = os.path.join(PLUGIN_DIR, "popup_bgs")
@@ -883,6 +884,14 @@ def register_routes():
                     backup_obj = _parse_json_bytes(content)
                     if backup_obj is None:
                         continue
+                    if rel in ("py/user_tag_mappings.json", "py/user_tag_patterns.json"):
+                        with cfg.LOCK:
+                            local_obj = _read_json(rel)
+                            merged = _merge_json(rel, local_obj, backup_obj) if mode == "merge" else backup_obj
+                            if not isinstance(merged, dict):
+                                continue
+                            cfg.write(_dest_path(rel), merged)
+                        continue
                     local_obj = _read_json(rel)
                     if mode == "merge":
                         merged = _merge_json(rel, local_obj, backup_obj)
@@ -1009,3 +1018,4 @@ def register_routes():
         except Exception as e:
             return web.json_response({"success": False, "error": str(e)}, status=500)
         return web.json_response({"success": True})
+

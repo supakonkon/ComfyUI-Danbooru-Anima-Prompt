@@ -884,6 +884,19 @@ app.registerExtension({
     name: "Comfy.DanbooruAnimaBrowser",
 
     async beforeRegisterNodeDef(nodeType, nodeData) {
+        if (["DanbooruTagClassifier", "AnimaPromptConverter"].includes(nodeData.name)) {
+            const original = nodeType.prototype.onNodeCreated;
+            nodeType.prototype.onNodeCreated = function () {
+                original?.apply(this, arguments);
+                const widget = this.widgets?.find(w => w.name === "_user_mappings");
+                if (widget) {
+                    widget.computeSize = () => [0, 0];
+                    widget.serialize = true;
+                    try { widget.hidden = true; } catch(e) {}
+                }
+            };
+            return;
+        }
         if (nodeData.name !== "DanbooruBrowser") return;
         window.hookAnimaNodeChrome(nodeType);
 
@@ -927,7 +940,7 @@ app.registerExtension({
                 const terms = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
                 const count = p => Number(p.use_count) || 0;
                 const latest = (a,b) => _historyTime(b.last_used) - _historyTime(a.last_used);
-                return rows.filter(p => terms.every(t => (String(p.id) + " " + (p.tags || "")).toLowerCase().includes(t)))
+                return rows.filter(p => terms.every(t => (String(p.id) + " " + (p.tags || "") + " " + (p.manual_tags || []).join(" ")).toLowerCase().includes(t)))
                     .sort((a,b) => (mode === "count" ? count(b)-count(a) || latest(a,b) : latest(a,b) || count(b)-count(a))
                         || Number(b.id)-Number(a.id));
             };
@@ -954,6 +967,7 @@ app.registerExtension({
                     preview_url: post.preview_url || post.preview_file_url || "",
                     sample_url: post.sample_url || "",
                     is_video: !!post.is_video,
+                    manual_rev: Number(post.manual_revision) || 0,
                 };
             };
             let selectedPostId = null;
@@ -2336,7 +2350,7 @@ dialog.onmouseup = () => {
                             const cn = animaTagTranslation(tag, item?.cn || '');
                             const display = animaEscapeHtml(cn ? tag + ' (' + cn + ')' : tag);
                             const titleSet = item?.title || '';
-                            html += '<div class="db-fav-card" data-tag="' + tag + '" data-cat="' + catKey + '" style="background:rgba(var(--anima-well-rgb),.16);border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,.10);cursor:pointer;">';
+                            html += '<div class="db-fav-card" data-tag="' + animaEscapeHtml(tag) + '" data-cat="' + catKey + '" style="background:rgba(var(--anima-well-rgb),.16);border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,.10);cursor:pointer;">';
                             if (thumb) {
                                 html += '<div style="width:100%;aspect-ratio:16/9;overflow:hidden;background:rgba(var(--anima-well-rgb),.08);display:flex;align-items:center;justify-content:center;">'
                                     + '<img src="/danbooru_anima/image_proxy?url=' + encodeURIComponent(thumb) + '" style="max-width:100%;max-height:100%;object-fit:contain;" loading="lazy">'
@@ -2344,14 +2358,14 @@ dialog.onmouseup = () => {
                             } else {
                                 html += '<div style="width:100%;aspect-ratio:16/9;background:rgba(var(--anima-well-rgb),.08);display:flex;align-items:center;justify-content:center;color:rgba(var(--anima-ink-chip-rgb),.78);font-size:16px;">🏷</div>';
                             }
-                            html += '<div class="db-fav-name" data-tag="' + tag + '" data-cat="' + catKey + '" style="padding:6px 8px;font-size:13px;word-break:break-all;font-weight:bold;">';
+                            html += '<div class="db-fav-name" data-tag="' + animaEscapeHtml(tag) + '" data-cat="' + catKey + '" style="padding:6px 8px;font-size:13px;word-break:break-all;font-weight:bold;">';
                             if (titleSet) html += '<span style="color:#fbbf24;">' + titleSet + '</span><br><span style="color:var(--anima-ink);font-size:12px;font-weight:normal;">' + animaEscapeHtml(tag) + (cn ? ' (' + animaEscapeHtml(cn) + ')' : '') + '</span>';
                             else html += '<span style="color:var(--anima-ink);">' + display + '</span>';
                             html += '</div>';
                             html += '<div style="display:flex;gap:4px;padding:2px 6px 6px;">'
-                                + '<button class="db-fav-title" data-tag="' + tag + '" data-cat="' + catKey + '" style="background:linear-gradient(165deg,var(--anima-well) 0%,var(--anima-bg-deep) 72%);color:#fbbf24;border:1px solid rgba(var(--anima-line-soft-rgb),.42);border-radius:4px;padding:4px 6px;cursor:pointer;font-size:12px;">✏️</button>'
-                                + '<button class="db-fav-del" data-tag="' + tag + '" data-cat="' + catKey + '" style="flex:1;background:#2a1616;color:#f87171;border:1px solid rgba(var(--anima-line-soft-rgb),.42);border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px;">' + animaTxt("🗑 删除") + '</button>'
-                                + '<button class="db-fav-thumb" data-tag="' + tag + '" data-cat="' + catKey + '" style="flex:1;background:var(--anima-line);color:var(--anima-ink-mid);border:1px solid rgba(var(--anima-line-soft-rgb),.42);border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px;">' + animaTxt("🖼 换图") + '</button>'
+                                + '<button class="db-fav-title" data-tag="' + animaEscapeHtml(tag) + '" data-cat="' + catKey + '" style="background:linear-gradient(165deg,var(--anima-well) 0%,var(--anima-bg-deep) 72%);color:#fbbf24;border:1px solid rgba(var(--anima-line-soft-rgb),.42);border-radius:4px;padding:4px 6px;cursor:pointer;font-size:12px;">✏️</button>'
+                                + '<button class="db-fav-del" data-tag="' + animaEscapeHtml(tag) + '" data-cat="' + catKey + '" style="flex:1;background:#2a1616;color:#f87171;border:1px solid rgba(var(--anima-line-soft-rgb),.42);border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px;">' + animaTxt("🗑 删除") + '</button>'
+                                + '<button class="db-fav-thumb" data-tag="' + animaEscapeHtml(tag) + '" data-cat="' + catKey + '" style="flex:1;background:var(--anima-line);color:var(--anima-ink-mid);border:1px solid rgba(var(--anima-line-soft-rgb),.42);border-radius:4px;padding:4px 8px;cursor:pointer;font-size:12px;">' + animaTxt("🖼 换图") + '</button>'
                                 + '</div></div>';
                         }
                         html += '</div>';
@@ -3459,6 +3473,10 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 // 同步缩略图 URL 到 overlay 上，供 ☆ 收藏用
                 if (_lastThumbUrl) overlayContent.dataset.thumbUrl = _lastThumbUrl;
                 // 大图区：查看原图 / 保存
+                if (_lastArchiveImagePost) {
+                    const edit = $el("button",{type:"button",textContent:"🏷️+ タグ編集",onclick:()=>openHistoryTagEditor(_lastArchiveImagePost)});
+                    overlayContent.prepend(edit);
+                }
                 const _bigOpen = overlayContent.querySelector(".db-tag-big-open");
                 if (_bigOpen) {
                     _bigOpen.onclick = () => { window.open(_lastPostUrl || "https://danbooru.donmai.us/", "_blank"); };
@@ -4926,13 +4944,15 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             e.preventDefault();e.stopPropagation();
                             removeHistoryPost(post,removeBtn);
                         };
-                        actRow.append(removeBtn);
+                        const editBtn = $el("button",{type:"button",className:"db-act",textContent:"🏷️+",title:"履歴タグ編集"});
+                        editBtn.onclick=e=>{e.preventDefault();e.stopPropagation();openHistoryTagEditor(post);};
+                        actRow.append(editBtn,removeBtn);
                     }
                     card.append(img, scoreBadge, multiCb, rb, actRow);
                     if (post._archiveHistory) {
                         const meta = $el("div",{className:"db-history-meta",style:{padding:"5px 7px",minHeight:"42px",boxSizing:"border-box",background:"var(--anima-bg-deep)",color:"#f1f5f9",lineHeight:"1.35",overflowWrap:"anywhere"}});
                         meta.append(
-                            $el("div",{textContent:"使用 "+(Number(post.use_count)||0)+"回 · #"+post.id,style:{fontSize:"14px",fontWeight:"bold",color:"#fbbf24"}}),
+                            $el("div",{textContent:"使用 "+(Number(post.use_count)||0)+"回 · #"+post.id+(post.manual_tags?.length?" · +"+post.manual_tags.length+" tags":""),style:{fontSize:"14px",fontWeight:"bold",color:"#fbbf24"}}),
                             $el("div",{textContent:"最新 "+_historyTimeLabel(post.last_used),style:{fontSize:"12px",color:"#e2e8f0"}})
                         );
                         if (!post.original_saved) meta.title = "原本なし（保存済み参照画像を使用）";
@@ -5273,6 +5293,189 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 jumpBtn.disabled = false;
             };
 
+            // NAS history editor. Stage first; saving is the only persistent operation.
+            const openHistoryTagEditor = async (post) => {
+                if (!post?._archiveHistory) return;
+                const pid = Number(post.id);
+                const endpoint = "/danbooru_anima/history/" + pid;
+                const request = async (path, body) => {
+                    const response = await fetch(endpoint + path, {
+                        method:"POST", headers:{"Content-Type":"application/json"},
+                        body:JSON.stringify(body)
+                    });
+                    const data = await response.json();
+                    if (!response.ok || !data.success) throw Error(data.error || "HTTP " + response.status);
+                    return data;
+                };
+                const categories = {body_features:"身体特徴",clothing:"服装",pose:"ポーズ",
+                    expression:"表情",background:"背景",accessories:"アクセサリー",other:"その他"};
+                const statusLabels = {ok:"追加候補",exists_in_post:"原本",exists_in_manual:"追加済み",
+                    blacklisted:"除外",rating:"rating 除外",low_confidence:"低信頼度",invalid:"無効"};
+                const button = (label, action) => $el("button",{type:"button",textContent:label,onclick:action});
+                const dialog = $el("dialog",{style:{
+                    width:"min(900px, 94vw)",maxHeight:"90vh",padding:"18px",
+                    color:"var(--anima-ink-strong, #eee)",background:"var(--anima-bg-deep, #202020)",
+                    border:"1px solid var(--anima-line, #555)",borderRadius:"10px",overflow:"auto"
+                }});
+                const description = $el("p",{textContent:"追加タグはこの画像に保存。取り扱いの変更は全画像共通の分類辞書に反映されます。"});
+                const single = $el("input",{type:"text",placeholder:"タグ・日本語ラベル・オリジナル語"});
+                const suggestions = $el("datalist",{id:"db-history-tag-suggestions-" + node.id + "-" + pid});
+                single.setAttribute("list",suggestions.id);
+                const paste = $el("textarea",{placeholder:"WD14 / Tag Extractor 出力をペースト",rows:4,style:{width:"100%"}});
+                const threshold = $el("input",{type:"range",min:"0",max:"1",step:"0.05",value:"0.35"});
+                const thresholdLabel = $el("span",{textContent:" 0.35"});
+                const message = $el("div",{role:"status",style:{minHeight:"1.4em",margin:"6px 0"}});
+                const list = $el("div",{style:{maxHeight:"44vh",overflowY:"auto",border:"1px solid var(--anima-line, #555)"}});
+                const bulk = $el("select");
+                bulk.append(new Option("指定なし（自動）",""),...Object.entries(categories).map(([id,label])=>new Option(label,id)));
+                const stage = new Map();
+                const dirty = new Set();
+                let busy = false, loaded = false, searchSequence = 0, searchTimer;
+                const isNew = row => row.status === "ok" || row.status === "low_confidence";
+                const eligible = row => row.status === "exists_in_post" || row.status === "exists_in_manual" ||
+                    (isNew(row) && (row.confidence == null || row.confidence >= Number(threshold.value)));
+                const general = row => row.top_group === "general" && eligible(row);
+                const selected = row => row.checked && (eligible(row) || row.wasManual) && row.status !== "exists_in_post";
+                const count = () => [...stage.values()].filter(selected).length;
+                const render = () => {
+                    thresholdLabel.textContent = " " + Number(threshold.value).toFixed(2);
+                    list.replaceChildren();
+                    for (const row of stage.values()) {
+                        const line = $el("div",{style:{
+                            display:"grid",gridTemplateColumns:"22px minmax(130px,1fr) minmax(140px,auto) minmax(170px,auto)",
+                            gap:"6px",alignItems:"center",padding:"4px 6px",borderBottom:"1px solid var(--anima-line,#555)"
+                        }});
+                        const check = $el("input",{type:"checkbox"});
+                        check.checked = row.status === "exists_in_post" || selected(row);
+                        check.disabled = row.status === "exists_in_post" || (!eligible(row) && !row.wasManual);
+                        check.onchange = () => {row.checked = check.checked; render();};
+                        const label = $el("span",{textContent:animaTagLabel(row.tag,""),title:row.tag,style:{overflowWrap:"anywhere"}});
+                        const confidence = row.confidence == null ? "" : " · " + (row.confidence*100).toFixed(0) + "%";
+                        const status = $el("span",{textContent:(row.is_danbooru ? "DB" : "ORIG") + " · " +
+                            (isNew(row) && !eligible(row) ? "低信頼度" : statusLabels[row.status] || row.status) + confidence});
+                        let control;
+                        if (row.top_group !== "general") {
+                            control = $el("span",{textContent:row.top_group});
+                        } else {
+                            control = $el("select");
+                            control.append(new Option("指定なし（自動: " + (categories[row.auto_sub_category] || "⚠️未分類") + "）",""),
+                                ...Object.entries(categories).map(([id,label])=>new Option(label,id)));
+                            control.value = row.override || "";
+                            control.disabled = !general(row) || (row.status !== "exists_in_post" && !selected(row));
+                            control.onchange = () => {row.override = control.value || null; dirty.add(row.tag);};
+                        }
+                        line.append(check,label,status,control);
+                        list.appendChild(line);
+                    }
+                    message.textContent = "登録予定 " + count() + " / 200";
+                };
+                const mergeRows = rows => {
+                    for (const row of rows) {
+                        if (stage.has(row.tag)) {
+                            // Keep edited override/selection, but accept a better confidence from a later paste.
+                            const previous = stage.get(row.tag);
+                            if (isNew(previous) && isNew(row) && row.confidence != null &&
+                                previous.confidence != null && row.confidence > previous.confidence) previous.confidence=row.confidence;
+                            continue;
+                        }
+                        const wasManual = (post.manual_tags||[]).includes(row.tag);
+                        stage.set(row.tag,{...row,wasManual,override:row.current_override,checked:
+                            wasManual || row.status === "exists_in_manual" || isNew(row)});
+                    }
+                    render();
+                };
+                const setBusy = value => {
+                    busy = value;
+                    save.disabled = value || !loaded;
+                    add.disabled = parse.disabled = value || !loaded;
+                };
+                const preview = async (text, includeExisting=false, singleTag=false) => {
+                    if (busy) return;
+                    setBusy(true);
+                    try {
+                        const data = await request("/parse_tags",{text,min_confidence:0,include_existing:includeExisting,single:singleTag});
+                        mergeRows(data.tags);
+                        if(includeExisting)loaded=true;
+                    } catch(e) {message.textContent = "解析失敗: " + e.message;}
+                    finally {setBusy(false);}
+                };
+                const add = button("追加",()=>{if(single.value.trim()) preview(single.value,false,true);});
+                const parse = button("一括解析",()=>preview(paste.value));
+                const applyBulk = button("チェック済み追加タグに一括適用",()=>{
+                    for(const row of stage.values()) if(selected(row)&&general(row)){
+                        row.override=bulk.value||null;dirty.add(row.tag);
+                    }
+                    render();
+                });
+                const save = button("保存",async()=>{
+                    if(busy || !loaded) return;
+                    if(count()>200){message.textContent="追加タグは最大200件です。";return;}
+                    setBusy(true);
+                    try {
+                        const overrides = Object.fromEntries([...stage.values()]
+                            .filter(r=>dirty.has(r.tag)&&general(r)&&(r.status==="exists_in_post"||selected(r)))
+                            .map(r=>[r.tag,r.override]));
+                        const data = await request("/tags",{mode:"replace",expected_revision:post.manual_revision||0,
+                            manual_tags:[...stage.values()].filter(selected).map(r=>r.tag),overrides});
+                        const item = {...data.item,_archiveHistory:true};
+                        Object.assign(post,item);
+                        _historyRows = _historyRows.map(p=>Number(p.id)===pid?item:p);
+                        tagCache[pid] = item.classified;
+                        // Update every browser widget affected by a global dictionary edit,
+                        // including selections in another node and fusion-only selections.
+                        for(const n of app.graph?._nodes||[]){
+                            const w = n.widgets?.find(w=>w.name==="selection_data");
+                            if(!w)continue;
+                            try{
+                                const d=JSON.parse(w.value||"{}");
+                                const f=JSON.parse(n.widgets?.find(w=>w.name==="_tag_fusion")?.value||"{}");
+                                const ids=[d.post_id,...(d.selections||[]).map(s=>s.post_id),...Object.values(f).flat()];
+                                if(ids.some(id=>Number(id)===pid)||Object.keys(overrides).length){
+                                    delete d._archive;
+                                    d.manual_rev = (Number(d.manual_rev)||0)+1;
+                                    w.value=JSON.stringify(d);n.isChanged=true;n.setDirtyCanvas?.(true,true);
+                                }
+                            }catch(e){}
+                        }
+                        if(_historyMode)showHistoryPage(_historyPage,true);
+                        if(_lastArchiveImagePost && Number(_lastArchiveImagePost.id)===pid && overlay.getAttribute("data-anima-open")==="1"){
+                            _lastArchiveImagePost=item;showTagOverlay(pid);
+                        }
+                        dialog.close();
+                    }catch(e){message.textContent="保存失敗: "+e.message;}
+                    finally{setBusy(false);}
+                });
+                const close = button("閉じる",()=>dialog.close());
+                threshold.oninput=render;
+                single.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();add.click();}};
+                single.oninput=()=>{
+                    clearTimeout(searchTimer);
+                    const seq=++searchSequence, query=single.value.trim();
+                    suggestions.replaceChildren();
+                    if(query.length<2)return;
+                    searchTimer=setTimeout(async()=>{
+                        try{
+                            const r=await fetch("/danbooru_anima/local_tags",{method:"POST",
+                                headers:{"Content-Type":"application/json"},body:JSON.stringify({query})});
+                            const data=await r.json();
+                            if(seq!==searchSequence)return;
+                            for(const t of data.tags||[])suggestions.append(new Option(animaTagLabel(t.tag,t.cn),t.tag));
+                        }catch(e){}
+                    },180);
+                };
+                dialog.addEventListener("close",()=>{clearTimeout(searchTimer);dialog.remove();});
+                dialog.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+                close.onclick=()=>{if(!busy)dialog.close();};
+                dialog.append($el("h3",{textContent:"🏷️ 履歴タグ編集 #" + pid}),description,
+                    $el("div",{style:{display:"flex",gap:"6px"}},[single,suggestions,add]),
+                    paste,$el("div",{style:{display:"flex",gap:"8px",alignItems:"center",flexWrap:"wrap"}},[
+                        parse,$el("span",{textContent:"最小信頼度"}),threshold,thresholdLabel,bulk,applyBulk
+                    ]),message,list,$el("div",{style:{display:"flex",justifyContent:"flex-end",gap:"8px",marginTop:"12px"}},[close,save]));
+                document.body.appendChild(dialog);
+                dialog.showModal();
+                await preview("",true);
+            };
+
             const _historyRemoving = new Set();
             const removeHistoryPost = async (post,button) => {
                 if (!_historyMode || _historyRemoving.has(post.id)) return;
@@ -5371,12 +5574,12 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             const ll = (key) => animaTxt(_Lzh[key] || key);
             const _catKeyForFav = { character: 'characters', artist: 'artists', series: 'series' };
             const _SearchBtn = (tag) => {
-                return '<span class="db-tag-srch" data-tag="' + tag + '" style="cursor:pointer;font-size:15px;margin-left:3px;color:var(--anima-accent-soft);text-shadow:0 0 4px rgba(0,0,0,0.5);" title="' + animaTxt("搜索此标签") + '">🔍</span>';
+                return '<span class="db-tag-srch" data-tag="' + animaEscapeHtml(tag) + '" style="cursor:pointer;font-size:15px;margin-left:3px;color:var(--anima-accent-soft);text-shadow:0 0 4px rgba(0,0,0,0.5);" title="' + animaTxt("搜索此标签") + '">🔍</span>';
             };
             const _FavStar = (tag, cat) => {
                 const isFav = _favCache?.[cat]?.[tag];
                 const color = isFav ? '#fbbf24' : 'var(--anima-mute)';
-                return '<span class="db-fav-star" data-tag="' + tag + '" data-cat="' + cat + '" style="cursor:pointer;font-size:18px;margin-left:3px;color:' + color + ';text-shadow:0 0 4px rgba(0,0,0,0.5);" title="' + (isFav ? animaTxt("取消收藏") : animaTxt('收藏')) + '">' + (isFav ? '★' : '☆') + '</span>';
+                return '<span class="db-fav-star" data-tag="' + animaEscapeHtml(tag) + '" data-cat="' + cat + '" style="cursor:pointer;font-size:18px;margin-left:3px;color:' + color + ';text-shadow:0 0 4px rgba(0,0,0,0.5);" title="' + (isFav ? animaTxt("取消收藏") : animaTxt('收藏')) + '">' + (isFav ? '★' : '☆') + '</span>';
             };
             const buildTagHtml = (c) => {
                 // 大图区：与标签同窗（查看大图功能并入）

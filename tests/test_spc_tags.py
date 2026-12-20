@@ -68,6 +68,7 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
     def setUp(self):
         import ast
         import threading
+        from spc_test_package import user_tag_config
 
         source = ROOT / "py/danbooru_browser.py"
         parsed = ast.parse(source.read_text(encoding="utf-8"))
@@ -101,7 +102,9 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
         self.cache = {}
         self.namespace = {
             "json": json,
-            "history": types.SimpleNamespace(root=lambda: ROOT / "tests" / "unused_history"),
+            "history": types.SimpleNamespace(root=lambda: ROOT / "tests" / "unused_history",
+                read=lambda pid: {}, merged_groups=lambda meta, groups: groups),
+            "user_config": user_tag_config,
             "load_settings": lambda: self.settings,
             "_load_tag_groups": classifier._load_tag_groups,
             "_result_cache": self.cache,
@@ -112,7 +115,7 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
             "get_post_detail": lambda pid: {"id": pid, "tag_string": " ".join(self.groups["all"])},
             "get_tag_categories_batch": lambda tags: {},
             "classify_tags": lambda tags, categories: self.groups,
-            "classify_general": lambda tags: (
+            "classify_general": lambda tags, _user_mappings=None: (
                 {key: list(tags) if key == "pose" else [] for key in classifier.ALL_SUB_KEYS}, []
             ),
             "_precache_browse": lambda *a, **k: {"image": self.image},
@@ -192,6 +195,27 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
         self.assertEqual(self.groups, before)
 
 
+    def test_archive_manual_tags_filtered_and_fusion_uses_snapshot(self):
+        manual_groups = {k: list(v) for k,v in self.groups.items()}
+        for tag in ("manual_pose","manual_censored","user_blocked"):
+            manual_groups["all"].append(tag)
+            manual_groups["general"].append(tag)
+        self.namespace["history"].archived_result = lambda pid, entry, skip: (None, manual_groups)
+        snapshot = {"mappings":{"manual_pose":"pose"},"patterns":{}}
+        calls = []
+        def classify(tags, config):
+            calls.append(config)
+            return classifier.classify_general(tags, config)
+        with patch.dict(self.namespace, {"classify_general":classify}), \
+             patch.dict(os.environ, {"ANIMA_DEFAULT_TAG_MAPPINGS_SYNC":"0"}):
+            result = self.browser.browse(selection_data=json.dumps({
+                "image_connected":False, "_archive":{"123":{}, "_user_mappings":snapshot}}),
+                _tag_fusion=json.dumps({"1":[123]}))
+        self.assertIn("manual_pose", result[7])
+        self.assertNotIn("manual_censored", result[1])
+        self.assertNotIn("user_blocked", result[1])
+        self.assertEqual(calls, [snapshot])
+
     def test_anima_prompt_pipeline(self):
         import ast
         import re
@@ -237,3 +261,4 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
