@@ -2,6 +2,49 @@
 // eligibility are separate. Only Save commits tag/mapping changes.
 export const GROUPS = ["quality_meta","count","character","series","artist","general"];
 export const CATEGORIES = ["body_features","clothing","pose","expression","background","accessories","other"];
+// Default editing profile when no text path is wired. Connected graph paths
+// take precedence; an all port is never restricted by fusion slot categories.
+export const DEFAULT_USAGE = ["count","character","series","artist","clothing","pose","expression","background","accessories","other"];
+const TAG_KEYS=[...GROUPS.filter(k=>k!=="general"),...CATEGORIES,"unclassified"];
+const CLASSIFIER_PORTS=["all","quality_meta","count","character","series","artist",...CATEGORIES,"unclassified"];
+const BROWSER_PORTS=["image","all","quality_meta","count","character","series","artist","general","unclassified"];
+export function deriveUsage(graph,node,fusionCategories=null){
+    const linked=(n,index)=>(n?.outputs?.[index]?.links||[]).map(id=>{
+        const l=graph?.links?.get?.(id)||graph?.links?.[id]||graph?._links?.get?.(id);
+        return l&&graph.getNodeById(l.target_id);
+    }).filter(Boolean);
+    const carries=(n,index,key,seen)=>{
+        const mark=String(n.id)+":"+index;
+        if(seen.has(mark))return false;
+        const next=new Set(seen);next.add(mark);
+        return linked(n,index).some(target=>{
+            const type=target.comfyClass||target.type;
+            if(target.mode===2)return false; // never execute
+            if(type==="DanbooruTagClassifier"&&target.mode!==4){
+                return CLASSIFIER_PORTS.some((port,i)=>(port==="all"||port===key)&&carries(target,i,key,next));
+            }
+            const outputs=target.outputs||[];
+            // A terminal preview is not a final generation consumer. Other
+            // terminal nodes are conservatively considered consumers.
+            if(!outputs.length)return !/preview|show.?text/i.test(type||"");
+            return outputs.some((_,i)=>carries(target,i,key,next));
+        });
+    };
+    if(!BROWSER_PORTS.slice(1).some((_,i)=>linked(node,i+1).length))
+        return new Set(DEFAULT_USAGE);
+    const result=new Set();
+    for(const key of TAG_KEYS){
+        if(BROWSER_PORTS.some((port,i)=>{
+            if(i===0)return false;
+            if(port==="all")return carries(node,i,key,new Set());
+            if(fusionCategories&&!fusionCategories.has(key))return false;
+            const matches=port===key||(port==="general"&&CATEGORIES.includes(key))||
+                (port==="general"&&!fusionCategories&&key==="unclassified");
+            return matches&&carries(node,i,key,new Set());
+        }))result.add(key);
+    }
+    return result;
+}
 const INVALID = new Set(["rating","invalid"]);
 const normalized = value => String(value ?? "").normalize("NFKC").trim().toLowerCase()
     .replace(/\\([()_])/g,"$1").replace(/\s+/g,"_");
@@ -11,7 +54,7 @@ export function createHistoryTagDraft(item, descriptions) {
     const original=new Set((Array.isArray(item.tags)?item.tags:String(item.tags||"").split(/\s+/)).map(normalized).filter(Boolean));
     const initialManual=new Set((item.manual_tags||[]).map(normalized));
     const initialExcluded=new Set((item.excluded_tags||[]).map(normalized));
-    const manual=new Set(initialManual), excluded=new Set(initialExcluded);
+    const manual=new Set(initialManual), excluded=new Set(initialExcluded), blacklistAdd=new Set();
     const rows=new Map(), sources=new Map(), overrides=new Map();
     function addSource(tag, source) {
         if(!sources.has(tag))sources.set(tag,new Set());
@@ -76,7 +119,13 @@ export function createHistoryTagDraft(item, descriptions) {
         const row=rows.get(tag), top=row?.top_group||"general";
         return top==="general"?(getOverride(tag)||row?.auto_sub_category||"unclassified"):top;
     };
-    const isBlacklisted=tag=>!!(rows.get(tag)?.is_blacklisted??(rows.get(tag)?.status==="blacklisted"));
+    const isAlreadyBlacklisted=tag=>!!(rows.get(tag)?.is_blacklisted??(rows.get(tag)?.status==="blacklisted"));
+    const isBlacklisted=tag=>blacklistAdd.has(tag)||isAlreadyBlacklisted(tag);
+    const toggleBlacklist=tag=>{
+        if(blacklistAdd.delete(tag))return true;
+        if(!active(tag)||isAlreadyBlacklisted(tag)||INVALID.has(rows.get(tag)?.status))return false;
+        blacklistAdd.add(tag);return true;
+    };
     const pendingOverrides=()=>{
         const result=Object.fromEntries([...overrides].filter(([t])=>canOverride(t)));
         for(const t of activeTags())if(autoOther(t)&&!Object.hasOwn(result,t))result[t]="other";
@@ -84,22 +133,22 @@ export function createHistoryTagDraft(item, descriptions) {
     };
     const payload=()=>({mode:"replace",expected_revision:item.manual_revision||0,
         manual_tags:[...manual].filter(t=>!excluded.has(t)),excluded_tags:[...excluded],
-        overrides:pendingOverrides(),create_archive:item.archived===false});
-    const dirty=()=>!sameSet(manual,initialManual)||!sameSet(excluded,initialExcluded)||Object.keys(pendingOverrides()).length>0;
+        overrides:pendingOverrides(),blacklist_add:[...blacklistAdd].filter(active),create_archive:item.archived===false});
+    const dirty=()=>!sameSet(manual,initialManual)||!sameSet(excluded,initialExcluded)||Object.keys(pendingOverrides()).length>0||[...blacklistAdd].some(active);
     return {item,original,manual,excluded,rows,sources,merge,active,activeTags,allRegistered,canAdd,add,remove,
-        canOverride,setOverride,getOverride,categoryFor,isBlacklisted,payload,dirty};
+        canOverride,setOverride,getOverride,categoryFor,isBlacklisted,isAlreadyBlacklisted,blacklistAdd,toggleBlacklist,payload,dirty};
 }
 
-export function unusedReason(draft,tag,enabledCategories=null){
+export function unusedReason(draft,tag,enabledCategories=new Set(DEFAULT_USAGE)){
     if(draft.excluded.has(tag))return "Excluded";
     if(draft.isBlacklisted(tag))return "Blacklist";
     const key=draft.categoryFor(tag);
-    if(key==="unclassified")return "未分類";
+    if(key==="unclassified"&&(!enabledCategories||!enabledCategories.has(key)))return "未分類";
     if(enabledCategories&&!enabledCategories.has(key))return "未使用";
     return "";
 }
 
-const PREFERENCES="anima.historyTagEditor.display.v2";
+const PREFERENCES="anima.historyTagEditor.display.v3";
 const readPreferences=()=>{
     try{
         const stored=JSON.parse(localStorage.getItem(PREFERENCES)||"{}");
@@ -133,7 +182,14 @@ function installStyle(){
 .db-he-sectionhead h3{margin:0;font:700 15px/1.4 system-ui,sans-serif}
 .db-he-scroll{min-height:0;flex:1;overflow:auto;padding:3px 4px 8px 0;scrollbar-gutter:stable}
 .db-he-group{margin:0 0 14px}.db-he-group-title{font-size:12px;color:var(--anima-mute,#aab8cf);margin:0 0 6px;font-weight:700}
-.db-he-group.unused .db-he-group-title{color:#a3aab5}
+.db-he-group.unused .db-he-group-title{color:#8e96a4}
+.db-he-group.identity{display:flex;align-items:baseline;gap:8px;margin:0 0 4px}
+.db-he-group.identity .db-he-group-title{flex:0 0 70px;margin:0}
+.db-he-group.identity .db-he-chips{gap:3px}
+.db-he-group.identity .db-he-chip button{padding:2px 4px;font-size:11px}
+.db-he-group.identity .db-he-chip{border-color:transparent;background:transparent}
+.db-he-chip .db-he-menu-trigger{padding:3px 5px;color:#aab8cf}
+
 .db-he-general-title{font-size:13px;color:var(--anima-ink-strong,#edf3fb);border-top:1px solid var(--anima-line,#455369);padding-top:9px}
 .db-he-chips{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px}
 .db-he-chip{display:inline-flex;max-width:100%;align-items:center;gap:0;border:1px solid var(--anima-line,#455369);
@@ -181,7 +237,7 @@ function el(tag,cls,text){
 }
 let activeEditor=null;
 
-export function openHistoryTagEditor({post,imageSources,translationFor,request,lookup,fusionSlots=[],onSaved}){
+export function openHistoryTagEditor({post,imageSources,translationFor,request,lookup,usageFor,enableSemantic,onSaved}){
     const pid=Number(post.id);
     if(activeEditor){
         if(activeEditor.pid===pid){activeEditor.focus();return null;}
@@ -190,34 +246,55 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
     installStyle();
     const panel=el("div","db-he-panel");panel.setAttribute("role","dialog");panel.setAttribute("aria-label","画像のタグ編集");panel.tabIndex=-1;
     let draft=null,busy=false,detached=false,menu=null,timer=null,lookupSeq=0,message="",error=false;
-    let enabledCategories=null, searchHits=new Set();const translations=new Map(), prefs=readPreferences();
+    let enabledCategories=new Set(DEFAULT_USAGE), searchHits=new Set();const translations=new Map(), prefs=readPreferences();
     const btn=(text,fn,primary=false)=>{
         const b=el("button","db-he-btn"+(primary?" primary":""),text);b.type="button";b.onclick=fn;return b;
     };
     const header=el("div","db-he-header"), headText=el("div","db-he-headtext");
-    const title=el("h2","db-he-title","タグ編集  ·  #"+pid),subTitle=el("div","db-he-subtitle","履歴を確認中…");
+    const title=el("h2","db-he-title","タグ編集  ·  "+(post.name||"#"+pid)),subTitle=el("div","db-he-subtitle","履歴を確認中…");
     headText.append(title,subTitle);
     const closeBtn=btn("×",()=>close());closeBtn.setAttribute("aria-label","閉じる");header.append(headText,closeBtn);
     const options=el("div","db-he-options");
-    for(const [key,label] of [["japanese","和訳を表示"],["category","分類を表示"],["hideUnused","未使用タグを非表示"]]){
+    for(const [key,label] of [["japanese","和訳を表示"],["category","分類を表示"]]){
         const holder=el("label"),check=el("input");check.type="checkbox";check.checked=prefs[key];
         check.onchange=()=>{prefs[key]=check.checked;try{localStorage.setItem(PREFERENCES,JSON.stringify(prefs));}catch{}render();};
         holder.append(check,document.createTextNode(label));options.append(holder);
     }
+    const unusedToggle=btn(prefs.hideUnused?"未使用を表示":"未使用を隠す",()=>{
+        prefs.hideUnused=!prefs.hideUnused;
+        unusedToggle.textContent=prefs.hideUnused?"未使用を表示":"未使用を隠す";
+        unusedToggle.setAttribute("aria-pressed",String(!prefs.hideUnused));
+        try{localStorage.setItem(PREFERENCES,JSON.stringify(prefs));}catch{}
+        render();
+    });
+    unusedToggle.setAttribute("aria-pressed",String(!prefs.hideUnused));options.append(unusedToggle);
     const body=el("div","db-he-body"),left=el("section","db-he-side"),right=el("div","db-he-right");
     const leftHead=el("div","db-he-sectionhead"),leftCount=el("span","db-he-count");
     leftHead.append(el("h3",null,"登録タグ"),leftCount);
-    const leftNote=el("div","db-he-note","タグをクリックして分類変更。×で画像から除外・削除。");
+    const leftNote=el("div","db-he-note","タグをクリック：分類・Blacklist登録。×：画像から除外。");
     const current=el("div","db-he-scroll");left.append(leftHead,leftNote,current);
 
     const candidatePane=el("section","db-he-side"),rightHead=el("div","db-he-sectionhead"),rightCount=el("span","db-he-count");
     const danbooru=btn("Danbooru 取得",()=>fetchCandidates("danbooru"));
-    rightHead.append(el("h3",null,"追加候補"),danbooru);
+    const wd14=btn("WD14 推論",()=>fetchCandidates("wd14"));
+    rightHead.append(el("h3",null,"追加候補"),danbooru,wd14);
     const input=el("input","db-he-input");input.type="search";input.placeholder="タグ名・日本語で検索";
     input.setAttribute("aria-label","候補タグ検索");
     const manualToggle=btn("手入力・貼り付け",()=>{manualBox.hidden=!manualBox.hidden;manualToggle.setAttribute("aria-expanded",String(!manualBox.hidden));if(!manualBox.hidden)paste.focus();});
     manualToggle.setAttribute("aria-expanded","false");
-    const inputRow=el("div","db-he-inline");inputRow.append(input,manualToggle);
+    const semantic=btn("意味検索",async()=>{
+        if(!enableSemantic)return;
+        semantic.disabled=true;
+        try{
+            setMessage("意味検索エンジンを準備中…（通常検索は利用可能）");
+            if(await enableSemantic()){
+                semantic.textContent="意味検索 有効";semantic.title="辞書一致と意味検索を併用";
+                setMessage("");input.dispatchEvent(new Event("input"));
+            }else setMessage("意味検索は未初期化です。通常検索は利用可能です。");
+        }catch(e){setMessage(e.message||String(e),true);}
+        finally{semantic.disabled=false;}
+    });
+    const inputRow=el("div","db-he-inline");inputRow.append(input,semantic,manualToggle);
     const manualBox=el("div","db-he-manual");manualBox.hidden=true;
     const paste=el("textarea","db-he-paste");paste.placeholder="タグを入力（複数はカンマ・改行で区切る）";
     const parse=btn("候補に追加",()=>fetchCandidates("paste"));
@@ -318,9 +395,9 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
     function renderStatus(){
         status.classList.toggle("error",error);status.textContent=message||(draft?.dirty()?"未保存の変更があります。":"変更はまだありません。");
         save.disabled=busy||!draft||(!draft.dirty()&&draft.item.archived!==false);
-        parse.disabled=danbooru.disabled=busy||!draft;cancel.disabled=closeBtn.disabled=busy;
+        parse.disabled=wd14.disabled=busy||!draft;danbooru.disabled=busy||!draft||draft.item.source==="upload";cancel.disabled=closeBtn.disabled=busy;
     }
-    function translation(tag){return translationFor(tag,translations.get(tag)||"")||"";}
+    function translation(tag){return translations.get(tag)||translationFor(tag,"")||"";}
     function display(tag){const ja=prefs.japanese?translation(tag):"";return tag+(ja&&ja!==tag?" ("+ja+")":"");}
     function tagLabel(elm,tag,{candidate=false}={}){
         const row=draft.rows.get(tag);
@@ -338,19 +415,23 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
     }
     function chapter(root,key,tags,make,unused=false){
         if(!tags.length)return;
-        const section=el("div","db-he-group"+(unused?" unused":"")), chips=el("div","db-he-chips");
-        section.append(el("h4","db-he-group-title",key+(unused?" [非表示]":"")),chips);
+        const section=el("div","db-he-group"+(unused?" unused":"")+(["character","series","artist"].includes(key)?" identity":"")), chips=el("div","db-he-chips");
+        section.append(el("h4","db-he-group-title",key+(unused?" [未使用]":"")),chips);
         for(const tag of tags)chips.append(make(tag));root.append(section);
     }
     function closeMenu(){if(menu){menu.remove();menu=null;}}
     function outsideMenu(e){if(menu&&!menu.contains(e.target))closeMenu();}
     document.addEventListener("pointerdown",outsideMenu,true);
     function overrideMenu(tag,anchor){
-        closeMenu();if(!draft.canOverride(tag)||busy)return;
+        closeMenu();if(!draft.active(tag)||busy)return;
         const row=draft.rows.get(tag);menu=el("div","db-he-menu");menu.setAttribute("role","menu");
-        menu.append(el("div","db-he-note",tag+" · 全画像共通の分類辞書"));
+        menu.append(el("div","db-he-note",tag+" · 全画像共通の設定"));
+        const black=el("button","",draft.blacklistAdd.has(tag)?"Blacklist追加を取り消す":draft.isAlreadyBlacklisted(tag)?"Blacklist登録済み":"Blacklistに追加（全画像の出力から除外）");
+        black.type="button";black.disabled=draft.isAlreadyBlacklisted(tag);
+        black.onclick=()=>{draft.toggleBlacklist(tag);closeMenu();setMessage("");render();};
+        menu.append(black);
         const auto=row.auto_sub_category||"unclassified";
-        for(const [key,label] of [[null,"指定解除（自動: "+auto+"）"],...CATEGORIES.map(k=>[k,k])]){
+        for(const [key,label] of (draft.canOverride(tag)?[[null,"指定解除（自動: "+auto+"）"],...CATEGORIES.map(k=>[k,k])]:[])){
             const b=el("button",draft.getOverride(tag)===key?"selected":"",label);b.type="button";b.setAttribute("role","menuitem");
             b.onclick=()=>{draft.setOverride(tag,key);closeMenu();setMessage("");render();};menu.append(b);
         }
@@ -361,9 +442,9 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
     function registeredChip(tag){
         const reason=unusedReason(draft,tag,enabledCategories),isExcluded=draft.excluded.has(tag);
         const chip=el("span","db-he-chip"+(!draft.original.has(tag)?" manual":"")+(reason?" unused":""));
-        const classifier=draft.canOverride(tag),main=el(classifier?"button":"span","db-he-taglabel");
+        const classifier=draft.canOverride(tag),main=el(draft.active(tag)?"button":"span","db-he-taglabel");
         tagLabel(main,tag);main.title=tooltip(tag,classifier?"分類変更":"");
-        if(classifier){main.type="button";main.onclick=()=>overrideMenu(tag,main);}
+        if(draft.active(tag)){main.type="button";main.onclick=()=>overrideMenu(tag,main);}
         if(isExcluded)main.append(el("span","db-he-detail","Excluded"));
         const remove=el("button","db-he-remove",isExcluded?"↶":"×");remove.type="button";
         remove.title=(isExcluded?"復元":draft.original.has(tag)?"原本タグを除外":"追加タグを削除")+" : "+tag;
@@ -383,8 +464,12 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
     function render(){
         if(!draft||detached){renderStatus();return;}
         closeMenu();const y=current.scrollTop,y2=candidates.scrollTop;current.replaceChildren();candidates.replaceChildren();
-        const all=draft.allRegistered(),hidden=all.filter(t=>unusedReason(draft,t,enabledCategories));
-        const visible=prefs.hideUnused?all.filter(t=>!unusedReason(draft,t,enabledCategories)):all;
+        const all=draft.allRegistered();
+        // Keep identity metadata compact and discoverable; ordinary unused
+        // groups disappear by default, explicitly blocked/excluded stay dim.
+        const hide=t=>unusedReason(draft,t,enabledCategories)&&!["character","series","artist"].includes(draft.categoryFor(t))&&!draft.isBlacklisted(t)&&!draft.excluded.has(t);
+        const hidden=all.filter(hide);
+        const visible=prefs.hideUnused?all.filter(t=>!hide(t)):all;
         leftCount.textContent=draft.activeTags().length+" 件 · 追加 "+draft.manual.size+" · 除外 "+draft.excluded.size+
             (prefs.hideUnused&&hidden.length?" · 非表示 "+hidden.length+" 件":"");
         for(const key of GROUPS.filter(k=>k!=="general")){
@@ -406,7 +491,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         const filtered=available.filter(t=>!q||searchHits.has(t)||t.includes(normalized(q))||translation(t).toLowerCase().includes(q));
         if(filtered.length){
             const chips=el("div","db-he-chips");for(const tag of filtered)chips.append(candidateChip(tag));candidates.append(chips);
-        }else candidates.append(el("p","db-he-note",q?"一致する候補がありません。":"Danbooru取得、検索、手入力でタグ候補を追加できます。"));
+        }else candidates.append(el("p","db-he-note",q?"一致する候補がありません。":"検索、Danbooru取得、WD14推論、手入力でタグ候補を追加できます。"));
         const below=valid.length-available.length;
         rightCount.textContent=filtered.length+" 件"+(below?" · 低信頼度 "+below+" 件":"")+
             (pool.length-valid.length?" · 無効 "+(pool.length-valid.length)+" 件":"");
@@ -424,10 +509,10 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         const text=source==="paste"?String(manualText??paste.value):"";
         if(source==="paste"&&!text.trim())return;
         await withBusy(async()=>{
-            setMessage("候補を取得中…");
-            const data=await request("/parse_tags",{source,text,single:manualText!==null,min_confidence:0,allow_unarchived:true});
+            setMessage(source==="wd14"?"WD14推論中（初回はモデル取得を含みます）…":"候補を取得中…");
+            const data=source==="wd14"?await request("/wd14",{}):await request("/parse_tags",{source,text,single:manualText!==null,min_confidence:0,allow_unarchived:true});
             if(detached)return;
-            draft.merge(data.tags,source==="danbooru"?"Danbooru":"手入力");
+            draft.merge(data.tags,source==="danbooru"?"Danbooru":source==="wd14"?"WD14":"手入力");
             if(source==="paste"){paste.value="";manualBox.hidden=true;manualToggle.setAttribute("aria-expanded","false");}
             input.value="";searchHits.clear();++lookupSeq;clearTimeout(timer);
             setMessage(data.tags.length+" 件を候補に取得しました。クリックで登録できます。");
@@ -436,14 +521,15 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
     input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();fetchCandidates("paste",input.value);}});
     input.addEventListener("input",()=>{
         clearTimeout(timer);const seq=++lookupSeq,q=input.value.trim();searchHits=new Set();render();
-        if(q.length<2)return;
+        if(!q)return;
         timer=setTimeout(async()=>{
             try{
                 const data=await lookup(q);
+                if(data.semantic)semantic.textContent="意味検索 有効";
                 if(detached||seq!==lookupSeq||!draft)return;
                 const names=[];
                 for(const item of data.tags||[]){
-                    if(!item.tag)continue;names.push(item.tag);if(item.cn)translations.set(normalized(item.tag),item.cn);
+                    if(!item.tag)continue;names.push(item.tag);if(item.ja)translations.set(normalized(item.tag),item.ja);
                 }
                 if(!names.length)return;
                 const parsed=await request("/parse_tags",{text:names.join(", "),min_confidence:0,allow_unarchived:true});
@@ -459,7 +545,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         await withBusy(async()=>{
             setMessage("NAS に保存中…");const data=await request("/tags",payload);
             if(detached)return;
-            try{onSaved(data.item,payload.overrides);}finally{destroy();}
+            try{onSaved(data.item,payload.overrides,payload.blacklist_add);}finally{destroy();}
         });
     }
     withBusy(async()=>{
@@ -467,10 +553,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         const data=await request("/parse_tags",{include_existing:true,allow_unarchived:true});
         if(detached)return;
         draft=createHistoryTagDraft(data.item,data.tags);
-        if(fusionSlots.length&&data.fusion_categories){
-            enabledCategories=new Set(fusionSlots.flatMap(slot=>data.fusion_categories[String(slot)]||[]));
-            leftNote.textContent="融合 "+fusionSlots.join(" / ")+" の分類別出力を表示（all ポートは別）。タグクリックで分類変更。";
-        }
+        if(usageFor)enabledCategories=usageFor(data.fusion_categories);
         subTitle.textContent=data.item.archived?(data.item.use_count?"使用 "+data.item.use_count+" 回 · 履歴に保存済み":"未使用 · 履歴に保存済み"):
             "未使用 · 保存すると履歴を作成します";
         loadImage(data.item.archived?data.item:post);setMessage("");

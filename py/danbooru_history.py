@@ -25,6 +25,8 @@ FUSION_CATEGORIES = {
     "3": ("artist",),
 }
 _MAX_BYTES = 64 * 1024 * 1024
+_UPLOAD_BASE = 900_000_000_000_000
+_UPLOAD_SPACE = 100_000_000_000_000
 _EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
         "image/gif": "gif", "image/avif": "avif"}
 
@@ -39,6 +41,10 @@ def pid_of(value):
     if not re.fullmatch(r"[1-9][0-9]{0,14}", text):
         raise ValueError("Invalid Danbooru post ID")
     return text
+
+
+def is_upload_id(pid):
+    return int(pid_of(pid)) >= _UPLOAD_BASE
 
 
 def now():
@@ -179,6 +185,59 @@ def _save_original(pid, post, url, raw):
     return entry
 
 
+def upload_image(raw, filename="image"):
+    """Register immutable original bytes in the same archive; no usage event."""
+    from .security_policy import raster_type
+    if not raw or len(raw) > _MAX_BYTES:
+        raise ValueError("Invalid archive image size")
+    mime = raster_type(raw)
+    with Image.open(BytesIO(raw)) as im:
+        im.verify()
+    with Image.open(BytesIO(raw)) as im:
+        width, height = im.size
+        im.thumbnail((384, 384))
+        thumb = BytesIO()
+        im.convert("RGB").save(thumb, "JPEG", quality=85)
+    digest = hashlib.sha256(raw).hexdigest()
+    name = str(filename).replace("\\", "/").rsplit("/", 1)[-1][:255]
+    with _LOCK:
+        if not root().is_dir():
+            raise RuntimeError("NAS danbooru_history mount not found")
+        # Safe JSON integer, disjoint from public Danbooru post IDs. Resolve
+        # even a truncated-hash collision without overwriting another image.
+        for offset in range(1000):
+            pid = str(_UPLOAD_BASE + (int(digest, 16) + offset) % _UPLOAD_SPACE)
+            directory = _directory(pid)
+            old = read(pid)
+            if old:
+                if old.get("source") != "upload" or old.get("upload_sha256") != digest:
+                    continue
+                # Re-upload exact bytes also repairs a missing original/thumb.
+                original = _blob(pid, "original", raw)
+                old["files"] = {"original": original, "reference": dict(original),
+                                "thumb": _blob(pid, "thumb", thumb.getvalue())}
+                if old.get("deleted_at") and not old.get("use_count"):
+                    old["upload_restored_at"] = now()
+                _save(old)
+                return _list_entry(old)
+            if directory.exists():
+                continue
+            directory.mkdir()
+            original = _blob(pid, "original", raw)
+            meta = {"id": int(pid), "source": "upload", "upload_sha256": digest,
+                    "name": name, "uploaded_at": now(), "post_url": "",
+                    "post": {"id": int(pid), "tag_string": "", "image_width": width,
+                             "image_height": height, "file_ext": _EXT[mime]},
+                    "classified": {key: [] for key in _GROUPS},
+                    "files": {"original": original, "reference": dict(original),
+                              "thumb": _blob(pid, "thumb", thumb.getvalue())},
+                    "first_used": None, "last_used": None, "use_count": 0, "events": [],
+                    "manual_tags": [], "excluded_tags": [], "manual_revision": 0}
+            _save(meta)
+            return _list_entry(meta)
+        raise RuntimeError("Unable to allocate upload archive ID")
+
+
 def repair_original(pid):
     """Repair just the image asset, without refreshing tags or usage events."""
     from . import danbooru_browser as db, user_tag_config as cfg
@@ -189,6 +248,8 @@ def repair_original(pid):
             raise FileNotFoundError("History post not found")
         if _original_saved(meta):
             return _list_entry(meta)
+        if meta.get("source") == "upload":
+            raise RuntimeError("Uploaded original missing; re-upload the original file")
         post = dict(meta.get("post") or {})
         if _video_post(post):
             raise ValueError("Video originals are not raster images")
@@ -273,6 +334,11 @@ def prepare(pid, hint=None):
     with _LOCK:
         if not root().is_dir():
             raise RuntimeError("NAS danbooru_history mount not found")
+        if is_upload_id(pid):
+            meta = read(pid)
+            if not meta or meta.get("source") != "upload":
+                raise FileNotFoundError("Uploaded image not found")
+            return meta
         directory = _directory(pid)
         directory.mkdir(exist_ok=True)
         old = read(pid) or {}
@@ -588,6 +654,8 @@ def _preview_meta(pid, fresh=False):
     """Read authoritative post data without creating or modifying history."""
     from . import danbooru_browser as db
     pid = pid_of(pid)
+    if is_upload_id(pid):
+        raise ValueError("Danbooru source unavailable for uploaded images")
     post = db.get_post_detail(int(pid)) if fresh else db._get_post_cached(int(pid))
     if not post or str(post.get("id")) != pid:
         raise RuntimeError("Complete Danbooru post metadata unavailable")
@@ -635,8 +703,12 @@ def parse_tags(pid, text="", min_confidence=0.35, include_existing=False, single
 
 
 def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_revision=None,
-                excluded_tags=None, create_archive=False):
+                excluded_tags=None, create_archive=False, blacklist_add=None):
     from . import user_tag_config as cfg
+    if blacklist_add is None:
+        blacklist_add = []
+    if not isinstance(blacklist_add, list) or len(blacklist_add) > 200 or not all(isinstance(t, str) and _valid_manual_tag(cfg.normalize_tag(t)) for t in blacklist_add):
+        raise ValueError("Invalid blacklist tag list")
     if mode not in ("upsert", "replace", "remove"):
         raise ValueError("Invalid manual tag update mode")
     if manual_tags is None:
@@ -712,9 +784,15 @@ def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_r
                     and row["top_group"] == "general" and row["auto_sub_category"] is None
                     and row["current_override"] is None):
                 changes[key] = "other"
+        blocked = {cfg.normalize_tag(t) for t in blacklist_add}
+        if not blocked <= allowed_tags:
+            raise ValueError("Blacklist registration requires a registered tag")
+        if blocked:
+            from . import danbooru_browser as db
+            db.add_output_blacklist(blocked)
         if changes:
             cfg.update_mappings(changes)
-        if result != old or exclusions != old_excluded or changes or created:
+        if result != old or exclusions != old_excluded or changes or created or blocked:
             meta["manual_tags"] = result
             meta["excluded_tags"] = exclusions
             meta["manual_revision"] = revision + 1
@@ -809,14 +887,17 @@ def archived_result(pid, entry, skip_image=False):
 def _visible_entry(meta):
     # Zero-use archives saved explicitly in the editor are visible; abandoned
     # preparations and soft-deleted history remain hidden.
-    return bool(meta.get("use_count") or (meta.get("manual_revision") and not meta.get("deleted_at")))
+    return bool(meta.get("use_count") or ((meta.get("manual_revision") or meta.get("source") == "upload")
+                and (not meta.get("deleted_at") or (meta.get("upload_restored_at") or "") > meta["deleted_at"])))
 
 
 def _list_entry(meta):
     post = meta.get("post") or {}
     files = meta.get("files") or {}
     original_saved = _original_saved(meta)
-    return {"id": meta["id"], "tags": post.get("tag_string", ""),
+    return {"id": meta["id"], "source": meta.get("source", "danbooru"),
+            "name": meta.get("name", ""), "uploaded_at": meta.get("uploaded_at"),
+            "post_url": meta.get("post_url", ""), "tags": post.get("tag_string", ""),
             "file_url": post.get("file_url", ""), "large_url": post.get("large_file_url", ""),
             "preview_url": post.get("preview_file_url", ""),
             "classified": merged_groups(meta), "manual_tags": list(meta.get("manual_tags", [])),
@@ -844,10 +925,10 @@ def list_entries(query=""):
         if not meta or not _visible_entry(meta):
             continue
         item = _list_entry(meta)
-        haystack = (str(meta["id"]) + " " + " ".join(item["classified"]["all"])).casefold()
+        haystack = (str(meta["id"]) + " " + item["name"] + " " + " ".join(item["classified"]["all"])).casefold()
         if all(t in haystack for t in terms):
             out.append(item)
-    return sorted(out, key=lambda m: m.get("last_used") or "", reverse=True)
+    return sorted(out, key=lambda m: m.get("last_used") or m.get("uploaded_at") or "", reverse=True)
 
 
 def import_outputs():
@@ -908,6 +989,37 @@ def register_routes(routes):
         query = request.query.get("q", "")
         return web.json_response({"items": await asyncio.to_thread(list_entries, query)})
 
+    @routes.post("/danbooru_anima/history_upload")
+    async def history_upload(request):
+        try:
+            reader = await request.multipart()
+            part = await reader.next()
+            if part is None or part.name != "image" or not part.filename:
+                raise ValueError("Image file required")
+            buf = bytearray()
+            while chunk := await part.read_chunk():
+                buf.extend(chunk)
+                if len(buf) > _MAX_BYTES:
+                    return web.json_response({"success": False, "error": "Image exceeds 64 MiB"}, status=413)
+            item = await asyncio.to_thread(upload_image, bytes(buf), part.filename)
+            return web.json_response({"success": True, "item": item})
+        except (ValueError, TypeError, SyntaxError, OSError, Image.DecompressionBombError) as exc:
+            return web.json_response({"success": False, "error": str(exc)}, status=400)
+        except RuntimeError as exc:
+            return web.json_response({"success": False, "error": str(exc)}, status=409)
+
+    @routes.post("/danbooru_anima/history_search_tags")
+    async def history_search_tags(request):
+        from .history_tag_search import search
+        try:
+            body = await request.json()
+            query = body.get("query", "")
+            if not isinstance(query, str) or len(query) > 200:
+                raise ValueError("Invalid search query")
+            return web.json_response(await asyncio.to_thread(search, query))
+        except (ValueError, TypeError, AttributeError):
+            return web.json_response({"error": "Invalid search query"}, status=400)
+
     @routes.get("/danbooru_anima/history/{pid}")
     async def history_detail(request):
         try:
@@ -965,11 +1077,16 @@ def register_routes(routes):
             pid, b.get("text", ""), b.get("min_confidence", 0.35), b.get("include_existing", False),
             b.get("single", False), b.get("source", "paste"), b.get("allow_unarchived") is True))
 
+    @routes.post("/danbooru_anima/history/{pid}/wd14")
+    async def history_wd14(request):
+        from .history_wd14 import candidates
+        return await edit_request(request, lambda pid, b: candidates(pid))
+
     @routes.post("/danbooru_anima/history/{pid}/tags")
     async def history_tags(request):
         return await edit_request(request, lambda pid, b: {"item": update_tags(
             pid, b.get("manual_tags"), b.get("overrides"), b.get("mode", "upsert"), b.get("expected_revision"),
-            b.get("excluded_tags"), b.get("create_archive") is True)})
+            b.get("excluded_tags"), b.get("create_archive") is True, b.get("blacklist_add"))})
 
     @routes.post("/danbooru_anima/history/{pid}/repair_original")
     async def history_repair_original(request):

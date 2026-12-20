@@ -5,7 +5,7 @@ import "./00_anima_queue_snapshot.js?v=4";
 import "./00_anima_theme.js";
 import "./00_anima_fav_grid.js";
 import "./anima_collapse_outputs.js";
-import { openHistoryTagEditor as openHistoryTagEditorPanel } from "./history_tag_editor.js?v=3";
+import { openHistoryTagEditor as openHistoryTagEditorPanel, deriveUsage } from "./history_tag_editor.js?v=4";
 // 模块级变量，跟踪事件监听器引用，避免 onNodeCreated 重复添加
 let _pageKeyHandlerInstalled = false;
 // 全局翻译缓存（跨节点共享，避免作用域问题）
@@ -941,9 +941,9 @@ app.registerExtension({
             const _historySortRows = (rows, mode, query) => {
                 const terms = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
                 const count = p => Number(p.use_count) || 0;
-                const latest = (a,b) => _historyTime(b.last_used) - _historyTime(a.last_used);
-                const edited = (a,b) => _historyTime(b.manual_updated_at) - _historyTime(a.manual_updated_at);
-                return rows.filter(p => terms.every(t => (String(p.id) + " " + (Array.isArray(p.classified?.all) ? p.classified.all.join(" ") :
+                const latest = (a,b) => _historyTime(b.last_used||b.uploaded_at) - _historyTime(a.last_used||a.uploaded_at);
+                const edited = (a,b) => _historyTime(b.manual_updated_at||b.uploaded_at) - _historyTime(a.manual_updated_at||a.uploaded_at);
+                return rows.filter(p => terms.every(t => (String(p.id) + " " + (p.name||"") + " " + (Array.isArray(p.classified?.all) ? p.classified.all.join(" ") :
                     (p.tags || "") + " " + (p.manual_tags || []).join(" "))).toLowerCase().includes(t)))
                     .sort((a,b) => (mode === "count" ? count(b)-count(a) || latest(a,b) : mode === "edited" ?
                         edited(a,b) || latest(a,b) : latest(a,b) || count(b)-count(a))
@@ -3485,6 +3485,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 }
                 const _bigOpen = overlayContent.querySelector(".db-tag-big-open");
                 if (_bigOpen) {
+                    _bigOpen.hidden = _tagOverlayPost?.source==="upload";
                     _bigOpen.onclick = () => { window.open(_lastPostUrl || "https://danbooru.donmai.us/", "_blank"); };
                 }
                 const _bigOrig = overlayContent.querySelector(".db-tag-big-orig");
@@ -3917,7 +3918,18 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             historySort.innerHTML = '<option value="latest">最新使用順</option><option value="count">使用回数順</option><option value="edited">最新タグ編集順</option>';
             historySort.value = "latest";
             const repairHistoryBtn = $el("button",{type:"button",textContent:"原本不足を修復",title:"履歴の原画像を再取得（使用回数・タグは変更しません）",style:{padding:"5px 9px",whiteSpace:"nowrap"}});
-            historyControls.append(historyTitle, historyQuery, historySort, repairHistoryBtn);
+            const uploadHistoryBtn=$el("button",{type:"button",textContent:"＋ 画像を追加",title:"画像を選択、または履歴グリッドにドロップ"});
+            const uploadFile=$el("input",{type:"file",accept:"image/png,image/jpeg,image/webp,image/gif,image/avif",multiple:true});
+            uploadFile.style.display="none";
+            uploadHistoryBtn.onclick=()=>uploadFile.click();
+            uploadFile.onchange=()=>{uploadImages([...uploadFile.files]);uploadFile.value="";};
+            historyControls.append(historyTitle, historyQuery, historySort, uploadHistoryBtn, repairHistoryBtn, uploadFile);
+            gridContainer.addEventListener("dragover",e=>{
+                if(_historyMode&&e.dataTransfer?.types?.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect="copy";}
+            });
+            gridContainer.addEventListener("drop",e=>{
+                if(_historyMode&&e.dataTransfer?.files?.length){e.preventDefault();uploadImages([...e.dataTransfer.files]);}
+            });
             container.appendChild(historyControls);
             container.appendChild(gridContainer);
 
@@ -4838,7 +4850,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         _lastThumbUrl = url;
                         _lastOrigUrl = post.file_url || post.large_url || url;
                         _lastIsVideo = !!post.is_video;
-                        _lastPostUrl = "https://danbooru.donmai.us/posts/" + post.id;
+                        _lastPostUrl = post.source==="upload" ? "" : "https://danbooru.donmai.us/posts/" + post.id;
                         showTagOverlay(post.id,post);
                     };
 
@@ -4962,7 +4974,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     multiCb.onclick = (e) => { e.stopPropagation(); selectPost(post, card); };
 
                     const actRow = $el("div", { className: "db-act-row" });
-                    actRow.append(favImgBtn, tagBtn, clsBtn, zoomBtn);
+                    if(post.source==="upload")actRow.append(tagBtn,clsBtn,zoomBtn);else actRow.append(favImgBtn, tagBtn, clsBtn, zoomBtn);
                     if(post._archiveHistory){
                         const removeBtn=$el("button",{
                             type:"button",className:"db-act",textContent:"🗑",
@@ -4981,8 +4993,8 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     if (post._archiveHistory) {
                         const meta = $el("div",{className:"db-history-meta",style:{padding:"5px 7px",minHeight:"57px",boxSizing:"border-box",background:"var(--anima-bg-deep)",color:"#f1f5f9",lineHeight:"1.35",overflowWrap:"anywhere"}});
                         meta.append(
-                            $el("div",{textContent:"使用 "+(Number(post.use_count)||0)+"回 · #"+post.id+(post.manual_tags?.length?" · +"+post.manual_tags.length+" tags":""),style:{fontSize:"14px",fontWeight:"bold",color:"#fbbf24"}}),
-                            $el("div",{textContent:post.use_count ? "最新 "+_historyTimeLabel(post.last_used) : "未使用 · タグ編集済み",style:{fontSize:"12px",color:"#e2e8f0"}})
+                            $el("div",{textContent:"使用 "+(Number(post.use_count)||0)+"回 · "+(post.source==="upload"?post.name||"Upload":"#"+post.id)+(post.manual_tags?.length?" · +"+post.manual_tags.length+" tags":""),style:{fontSize:"14px",fontWeight:"bold",color:"#fbbf24"}}),
+                            $el("div",{textContent:post.use_count ? "最新 "+_historyTimeLabel(post.last_used) : post.source==="upload"?"ユーザー画像 · 未使用":"未使用 · タグ編集済み",style:{fontSize:"12px",color:"#e2e8f0"}})
                         );
                         const originalLabel = post.original_saved
                             ? "原本 "+(post.original_width||"?")+" × "+(post.original_height||"?")
@@ -5328,7 +5340,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             };
 
             let repairingHistory = false;
-            const missingOriginals = () => _historyRows.filter(p=>!p.original_saved&&p.original_status!=="video");
+            const missingOriginals = () => _historyRows.filter(p=>p.source!=="upload"&&!p.original_saved&&p.original_status!=="video");
             function updateRepairButton(){
                 const count=missingOriginals().length;
                 repairHistoryBtn.disabled=repairingHistory||!count;
@@ -5364,6 +5376,33 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 }
             };
 
+            let uploadingHistory=false;
+            async function uploadImages(files){
+                if(!_historyMode||_historyLoading||uploadingHistory||!files.length)return;
+                uploadingHistory=true;uploadHistoryBtn.disabled=true;
+                const uploaded=[],failed=[];
+                try{
+                    for(const file of files){
+                        uploadHistoryBtn.textContent="登録中 "+(uploaded.length+failed.length+1)+"/"+files.length;
+                        try{
+                            const form=new FormData();form.append("image",file);
+                            const response=await fetch("/danbooru_anima/history_upload",{method:"POST",body:form});
+                            const data=await response.json();
+                            if(!response.ok||!data.success)throw Error(data.error||"HTTP "+response.status);
+                            const item={...data.item,_archiveHistory:true};
+                            uploaded.push(item);
+                            if(_historyMode){_historyRows=_historyRows.filter(p=>Number(p.id)!==Number(item.id));_historyRows.push(item);}
+                        }catch(e){failed.push(file.name+": "+e.message);}
+                    }
+                    if(_historyMode){
+                        historyQuery.value="";showHistoryPage(1);
+                        pageInfo.textContent="画像登録 "+uploaded.length+" 件・失敗 "+failed.length+" 件";
+                        pageInfo.title=failed.join("\n");
+                        if(files.length===1&&uploaded.length)openHistoryTagEditor(uploaded[0]);
+                    }
+                }finally{uploadingHistory=false;uploadHistoryBtn.disabled=false;uploadHistoryBtn.textContent="＋ 画像を追加";}
+            }
+
             // Both the image-information toolbar and the history-card shortcut
             // open exactly the same draft editor.
             const openHistoryTagEditor = (post) => {
@@ -5377,7 +5416,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     return data;
                 };
                 const lookup=async query=>{
-                    const response=await fetch("/danbooru_anima/local_tags",{method:"POST",
+                    const response=await fetch("/danbooru_anima/history_search_tags",{method:"POST",
                         headers:{"Content-Type":"application/json"},body:JSON.stringify({query})});
                     return response.json();
                 };
@@ -5396,9 +5435,23 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     ];
                 };
                 const fusionSlots=_tagFusionEnabled?[1,2,3].filter(slot=>[..._fusionSlots[slot]].some(id=>Number(id)===pid)):[];
-                const handle=openHistoryTagEditorPanel({post,imageSources,fusionSlots,
+                const usageFor=categories=>deriveUsage(app.graph,node,fusionSlots.length&&categories?new Set(fusionSlots.flatMap(slot=>categories[String(slot)]||[])):null);
+                const handle=openHistoryTagEditorPanel({post,imageSources,usageFor,
                     translationFor:(tag,cn)=>animaTagTranslation(tag,cn||tagTranslations[tag]||_globalTagTranslations[tag]||""),
-                    request,lookup,onSaved:(saved,overrides)=>{
+                    request,lookup,enableSemantic:async()=>{
+                        const status=await fetch("/danbooru_anima/vec_status").then(r=>r.json());
+                        if(status.ready)return true;
+                        if(status.deps_ok===false)throw Error("意味検索の依存パッケージが不足しています");
+                        if(!status.files_ok&&!window.confirm("多言語E5モデルとタグ索引を準備しますか？ 初回はダウンロード・索引処理に時間がかかります。"))return false;
+                        await fetch("/danbooru_anima/vec_init",{method:"POST"});
+                        for(let i=0;i<600;i++){
+                            await new Promise(resolve=>setTimeout(resolve,1500));
+                            const s=await fetch("/danbooru_anima/vec_status").then(r=>r.json());
+                            if(s.ready)return true;
+                            if(s.error)throw Error(String(s.error));
+                        }
+                        throw Error("意味検索の準備が継続中です。通常検索は使用できます。");
+                    },onSaved:(saved,overrides,blacklistAdd)=>{
                     const item={...saved,_archiveHistory:true};
                     if(post._archiveHistory)Object.assign(post,item);
                     else Object.assign(post,{classified:item.classified,manual_tags:item.manual_tags,
@@ -5415,7 +5468,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             const d=JSON.parse(w.value||"{}");
                             const f=JSON.parse(n.widgets?.find(w=>w.name==="_tag_fusion")?.value||"{}");
                             const ids=[d.post_id,...(d.selections||[]).map(s=>s.post_id),...Object.values(f).flat()];
-                            if(ids.some(id=>Number(id)===pid)||Object.keys(overrides).length){
+                            if(ids.some(id=>Number(id)===pid)||Object.keys(overrides).length||blacklistAdd?.length){
                                 delete d._archive;
                                 d.manual_rev=(Number(d.manual_rev)||0)+1;
                                 w.value=JSON.stringify(d);n.isChanged=true;n.setDirtyCanvas?.(true,true);

@@ -20,9 +20,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install CPU-only archive dependency
-        run: pip install Pillow requests
+        run: pip install Pillow requests numpy
       - name: Compile Python source
-        run: python -m compileall -q py tests
+        run: python -m compileall -q py tests wd14_sidecar
       - name: Archive and integrated history regression (offline)
         run: |
           bash .github/ci-offline.sh python tests/test_danbooru_history.py
@@ -30,6 +30,7 @@ jobs:
           bash .github/ci-offline.sh python tests/test_reference_switches.py
           bash .github/ci-offline.sh python tests/test_default_mapping_sync.py
           bash .github/ci-offline.sh python tests/test_spc_tags.py
+          bash .github/ci-offline.sh python tests/test_wd14_sidecar.py
 
       - name: History editor and preset UI contracts (offline)
         run: |

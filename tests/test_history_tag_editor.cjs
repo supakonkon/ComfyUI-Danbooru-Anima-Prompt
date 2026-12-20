@@ -108,3 +108,36 @@ test("classification keys, unused projection and blacklist registration remain i
     assert.equal(draft.add("long_hair"),true);
     assert.equal(draft.categoryFor("long_hair"),"body_features");
 });
+
+test("usage follows the downstream classifier ports, not fusion alone",async()=>{
+    const {deriveUsage,DEFAULT_USAGE}=await load;
+    const browser={id:1,outputs:Array.from({length:9},()=>({links:[]}))};
+    const classifier={id:2,type:"DanbooruTagClassifier",outputs:Array.from({length:14},()=>({links:[]}))};
+    const sink={id:3,type:"FinalPrompt",outputs:[]};
+    const nodes={1:browser,2:classifier,3:sink};
+    const graph={links:{1:{target_id:2},2:{target_id:3},3:{target_id:3}},getNodeById:id=>nodes[id]};
+    assert.deepEqual([...deriveUsage(graph,browser)],DEFAULT_USAGE);
+    browser.outputs[1].links=[1];
+    classifier.outputs[9].links=[2]; // expression
+    classifier.outputs[12].links=[3]; // other
+    const usage=deriveUsage(graph,browser,new Set(["body_features","clothing"]));
+    assert.deepEqual([...usage],["expression","other"]);
+    assert.equal(usage.has("body_features"),false);
+    assert.equal(usage.has("quality_meta"),false);
+    classifier.outputs[0].links=[2];
+    assert.equal(deriveUsage(graph,browser).has("body_features"),true);
+});
+
+test("blacklist stages a global setting without deleting the source tag",async()=>{
+    const {createHistoryTagDraft,unusedReason}=await load;
+    const draft=createHistoryTagDraft({tags:"blush",archived:true},[
+        description("blush","exists_in_post",{auto_sub_category:"expression"})
+    ]);
+    assert.equal(draft.toggleBlacklist("blush"),true);
+    assert.equal(draft.dirty(),true);
+    assert.equal(unusedReason(draft,"blush"),"Blacklist");
+    assert.deepEqual(draft.payload().blacklist_add,["blush"]);
+    assert.deepEqual(draft.payload().excluded_tags,[]);
+    assert.equal(draft.toggleBlacklist("blush"),true);
+    assert.equal(draft.dirty(),false);
+});

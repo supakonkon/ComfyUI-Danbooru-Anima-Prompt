@@ -66,6 +66,92 @@ class ArchiveTests(unittest.TestCase):
             "selection_data":json.dumps({"post_id":123,"image_connected":True}),
             "node_settings":"{}","_tag_fusion":"{}"}}}
 
+    def test_uploaded_archive_original_empty_tags_and_modal_offline(self):
+        self.db._get_post_cached = lambda pid: self.fail("Upload must not contact Danbooru")
+        item = h.upload_image(self.raw, "../portrait.png")
+        pid = item["id"]
+        self.assertTrue(h.is_upload_id(pid))
+        self.assertEqual(item["source"], "upload")
+        self.assertEqual(item["name"], "portrait.png")
+        self.assertEqual(item["tags"], "")
+        self.assertEqual(item["manual_tags"], [])
+        self.assertEqual(item["use_count"], 0)
+        self.assertTrue(item["original_saved"])
+        self.assertEqual(h.list_entries("portrait")[0]["id"], pid)
+        self.assertEqual(h.upload_image(self.raw, "duplicate.png")["id"], pid)
+        self.assertEqual(h.editor_state(pid, include_existing=True)["tags"], [])
+        with self.assertRaises(ValueError):
+            h.editor_state(pid, source="danbooru")
+        item = h.update_tags(pid, ["test", "censored"])
+        self.assertEqual(item["tags"], "")
+        p = self.prompt()
+        p["87"]["inputs"]["selection_data"] = json.dumps({"post_id":pid,"image_connected":True})
+        ids, files = h.prepare_prompt(p)
+        self.assertEqual(ids, [str(pid)])
+        self.assertEqual(h.archive_path(pid, files[0]).read_bytes(), self.raw)
+        entry = json.loads(p["87"]["inputs"]["selection_data"])["_archive"][str(pid)]
+        self.assertEqual(entry["groups"]["all"], ["test"])
+        self.assertEqual(h.archived_result(pid, entry)[0], self.raw)
+        h.record(ids, "job:upload")
+        self.assertEqual(h.read(pid)["use_count"], 1)
+        h.remove_history(pid)
+        self.assertEqual(h.list_entries(), [])
+        restored = h.upload_image(self.raw, "portrait.png")
+        self.assertTrue(restored["visible"])
+        self.assertEqual(restored["manual_tags"], ["test", "censored"])
+        self.assertEqual(restored["use_count"], 0)
+        self.assertEqual(len(h.list_entries()), 1)
+        with self.assertRaises(ValueError):
+            h.upload_image(b"<svg/>", "bad.svg")
+
+    def test_wd14_candidates_use_local_original_without_saving_tags(self):
+        from archive_test_pkg.history_wd14 import candidates
+        item = h.upload_image(self.raw, "image.png")
+        pid = item["id"]
+        with patch("requests.Session") as session:
+            client = session.return_value.__enter__.return_value
+            response = client.post.return_value
+            response.status_code = 200
+            response.json.return_value = {"model":"eva02", "backend":"CPU", "tags":[
+                {"tag":"test", "confidence":.9}, {"tag":"censored","confidence":.8}]}
+            result = candidates(pid)
+            self.assertEqual(client.post.call_args.kwargs["data"], self.raw)
+            self.assertFalse(client.trust_env)
+            self.assertEqual([r["tag"] for r in result["tags"]], ["test","censored"])
+            self.assertTrue(result["tags"][1]["is_blacklisted"])
+        self.assertEqual(h.read(pid)["manual_tags"], [])
+        self.assertEqual(h.read(pid)["use_count"], 0)
+
+    def test_global_blacklist_addition_does_not_mutate_original(self):
+        h.prepare(123)
+        blocked = {"censored"}
+        self.db.add_output_blacklist = blocked.update
+        self.db._get_blacklist_set = lambda: blocked
+        item = h.update_tags(123, blacklist_add=["test"])
+        self.assertEqual(item["tags"], "1girl test")
+        self.assertIn("test", item["classified"]["all"])
+        self.assertIn("test", blocked)
+        p = self.prompt()
+        h.prepare_prompt(p)
+        entry = json.loads(p["87"]["inputs"]["selection_data"])["_archive"]["123"]
+        self.assertNotIn("test", entry["groups"]["all"])
+        self.assertEqual(h.read(123)["post"]["tag_string"], "1girl test")
+        with self.assertRaises(ValueError):
+            h.update_tags(123, blacklist_add=["not_registered"])
+
+    def test_search_japanese_midword_and_multi_terms(self):
+        from archive_test_pkg.history_tag_search import lexical_hits
+        names = ["blue_hair","hair_bow","long_hair","dark_blue_eyes","blue","hairband"]
+        labels = {"blue_hair":"青い髪", "hair_bow":"髪のリボン","long_hair":"ロングヘアー"}
+        tags = lambda q: [r["tag"] for r in lexical_hits(q, names, labels)]
+        self.assertEqual(tags("青い髪"), ["blue_hair"])
+        self.assertEqual(tags("ろんぐへあー"), ["long_hair"])
+        self.assertEqual(tags("blue")[0], "blue")
+        self.assertIn("dark_blue_eyes", tags("blue"))
+        self.assertEqual(tags("blue eyes"), ["dark_blue_eyes"])
+        self.assertIn("long_hair", tags("hair"))
+        self.assertIn("hairband", tags("hair"))
+
     def test_record_reuse_and_offline(self):
         p = self.prompt()
         pids, files = h.prepare_prompt(p)

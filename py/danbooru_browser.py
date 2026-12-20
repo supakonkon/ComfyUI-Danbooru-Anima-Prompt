@@ -827,6 +827,8 @@ def _seed_post_cache(post, overwrite=False):
 def _get_post_cached(post_id):
     """Reuse a validated API record or obtain authoritative post detail."""
     post_id = _norm_pid(post_id)
+    if isinstance(post_id, int) and post_id >= history._UPLOAD_BASE:
+        return None
     with _post_cache_lock:
         entry = _post_cache.get(post_id)
         if entry and time.monotonic() - entry["ts"] < 300:
@@ -936,6 +938,8 @@ def _precache_browse(post_id, original_resolution=False):
         return None
 
     try:
+        if history.is_upload_id(post_id):
+            raise FileNotFoundError("Uploaded image not found")
         post = _get_post_cached(post_id)
         if not post:
             return None
@@ -1663,20 +1667,22 @@ def register_routes():
     async def update_settings(request):
         try:
             data = await request.json()
-            settings = load_settings()
-            allowed_keys = ("danbooru_username", "danbooru_user_id", "danbooru_api_key", "blacklist_tags", "translation_provider", "translation_api_key", "translation_model", "translation_base_url", "translation_baidu_appid",)
-            for key in allowed_keys:
-                if key in data:
-                    old_val = settings.get(key)
-                    new_val = data[key]
-                    if isinstance(new_val, str) and new_val.strip() == "***":
-                        continue
-                    if old_val != new_val and key == "original_resolution":
-                        # 原图输出切换 → 清空结果缓存，下次 browse() 重新构建
-                        with _result_cache_lock:
-                            _result_cache.clear()
-                    settings[key] = new_val
-            save_settings(settings)
+            with _SETTINGS_WRITE_LOCK:
+                settings = load_settings()
+                allowed_keys = ("danbooru_username", "danbooru_user_id", "danbooru_api_key", "blacklist_tags", "translation_provider", "translation_api_key", "translation_model", "translation_base_url", "translation_baidu_appid",)
+                for key in allowed_keys:
+                    if key in data:
+                        old_val = settings.get(key)
+                        new_val = data[key]
+                        if isinstance(new_val, str) and new_val.strip() == "***":
+                            continue
+                        if old_val != new_val and key in ("original_resolution", "blacklist_tags"):
+                            # 原图输出切换 → 清空结果缓存，下次 browse() 重新构建
+                            with _result_cache_lock:
+                                _result_cache.clear()
+                        settings[key] = new_val
+                if not save_settings(settings):
+                    raise RuntimeError("Settings could not be saved")
             return web.json_response({"success": True})
         except Exception as e:
             return web.json_response({"success": False, "error": str(e)}, status=500)
@@ -2256,6 +2262,21 @@ _CENSORSHIP_WORDS = frozenset({
     "uncensor", "uncensored", "uncensoring",
     "decensor", "decensored", "decensoring",
 })
+
+
+_SETTINGS_WRITE_LOCK = threading.RLock()
+
+
+def add_output_blacklist(tags):
+    """Persist user exclusions without altering the archived source tags."""
+    with _SETTINGS_WRITE_LOCK:
+        settings = load_settings()
+        raw = settings.get("blacklist_tags", "") or ""
+        old = {user_config.normalize_tag(t) for t in raw.replace(",", " ").split()}
+        settings["blacklist_tags"] = ", ".join(sorted(old | set(tags)))
+        if not save_settings(settings):
+            raise RuntimeError("Blacklist settings could not be saved")
+        user_config.clear_browser_cache()
 
 
 def _get_blacklist_set():
