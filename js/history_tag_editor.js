@@ -20,7 +20,7 @@ export function createHistoryTagDraft(item, descriptions) {
     const original=new Set((Array.isArray(item.tags)?item.tags:String(item.tags||"").split(/\s+/)).map(normalized).filter(Boolean));
     const initialManual=new Set((item.manual_tags||[]).map(normalized));
     const initialExcluded=new Set((item.excluded_tags||[]).map(normalized));
-    const manual=new Set(initialManual), excluded=new Set(initialExcluded), blacklistAdd=new Set();
+    const manual=new Set(initialManual), excluded=new Set(initialExcluded), blacklistAdd=new Set(), blacklistRemove=new Set();
     const rows=new Map(), sources=new Map(), overrides=new Map();
     function addSource(tag, source) {
         if(!sources.has(tag))sources.set(tag,new Set());
@@ -33,10 +33,12 @@ export function createHistoryTagDraft(item, descriptions) {
             const previous=rows.get(tag);
             if(!previous)rows.set(tag,{...row,tag});
             else if(source!=="保存済み"){
-                if(previous.confidence!=null&&(row.confidence==null||row.confidence>previous.confidence))
+                if(row.confidence!=null&&(previous.confidence==null||row.confidence>previous.confidence))
                     previous.confidence=row.confidence;
                 // A fresh backend description can reflect a changed blacklist.
                 previous.is_blacklisted=row.is_blacklisted??(row.status==="blacklisted");
+                previous.is_user_blacklisted=row.is_user_blacklisted??previous.is_user_blacklisted;
+                previous.is_mandatory_blacklisted=row.is_mandatory_blacklisted??previous.is_mandatory_blacklisted;
             }
             addSource(tag,source);
         }
@@ -86,10 +88,17 @@ export function createHistoryTagDraft(item, descriptions) {
         return top==="general"?(getOverride(tag)||row?.auto_sub_category||"unclassified"):top;
     };
     const isAlreadyBlacklisted=tag=>!!(rows.get(tag)?.is_blacklisted??(rows.get(tag)?.status==="blacklisted"));
-    const isBlacklisted=tag=>blacklistAdd.has(tag)||isAlreadyBlacklisted(tag);
+    const isUserBlacklisted=tag=>!!rows.get(tag)?.is_user_blacklisted;
+    const isMandatoryBlacklisted=tag=>!!rows.get(tag)?.is_mandatory_blacklisted||
+        (isAlreadyBlacklisted(tag)&&!isUserBlacklisted(tag));
+    const isBlacklisted=tag=>isMandatoryBlacklisted(tag)||blacklistAdd.has(tag)||
+        (isUserBlacklisted(tag)&&!blacklistRemove.has(tag));
+    const canToggleBlacklist=tag=>blacklistAdd.has(tag)||blacklistRemove.has(tag)||
+        isUserBlacklisted(tag)||(active(tag)&&!isMandatoryBlacklisted(tag)&&!INVALID.has(rows.get(tag)?.status));
     const toggleBlacklist=tag=>{
-        if(blacklistAdd.delete(tag))return true;
-        if(!active(tag)||isAlreadyBlacklisted(tag)||INVALID.has(rows.get(tag)?.status))return false;
+        if(blacklistAdd.delete(tag)||blacklistRemove.delete(tag))return true;
+        if(isUserBlacklisted(tag)){blacklistRemove.add(tag);return true;}
+        if(!canToggleBlacklist(tag))return false;
         blacklistAdd.add(tag);return true;
     };
     const pendingOverrides=()=>{
@@ -99,10 +108,10 @@ export function createHistoryTagDraft(item, descriptions) {
     };
     const payload=()=>({mode:"replace",expected_revision:item.manual_revision||0,
         manual_tags:[...manual].filter(t=>!excluded.has(t)),excluded_tags:[...excluded],
-        overrides:pendingOverrides(),blacklist_add:[...blacklistAdd].filter(active),create_archive:item.archived===false});
-    const dirty=()=>!sameSet(manual,initialManual)||!sameSet(excluded,initialExcluded)||Object.keys(pendingOverrides()).length>0||[...blacklistAdd].some(active);
+        overrides:pendingOverrides(),blacklist_add:[...blacklistAdd].filter(active),blacklist_remove:[...blacklistRemove],create_archive:item.archived===false});
+    const dirty=()=>!sameSet(manual,initialManual)||!sameSet(excluded,initialExcluded)||Object.keys(pendingOverrides()).length>0||[...blacklistAdd].some(active)||blacklistRemove.size>0;
     return {item,original,manual,excluded,rows,sources,merge,active,activeTags,allRegistered,canAdd,add,remove,
-        canOverride,setOverride,getOverride,categoryFor,isBlacklisted,isAlreadyBlacklisted,blacklistAdd,toggleBlacklist,payload,dirty};
+        canOverride,setOverride,getOverride,categoryFor,isBlacklisted,isAlreadyBlacklisted,isUserBlacklisted,isMandatoryBlacklisted,canToggleBlacklist,blacklistAdd,blacklistRemove,toggleBlacklist,payload,dirty};
 }
 
 export function unusedReason(draft,tag,enabledCategories=new Set(DEFAULT_USAGE)){
@@ -264,14 +273,14 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         }catch(e){setMessage(e.message||String(e),true);}
         finally{semantic.disabled=false;}
     });
-    const inputRow=el("div","db-he-inline");inputRow.append(input,semantic,manualToggle);
+    const inputRow=el("div","db-he-inline");inputRow.append(input,manualToggle);
     const manualBox=el("div","db-he-manual");manualBox.hidden=true;
     const paste=el("textarea","db-he-paste");paste.placeholder="タグを入力（複数はカンマ・改行で区切る）";
     const parse=btn("候補に追加",()=>fetchCandidates("paste"));
     manualBox.append(paste,parse);
-    const threshold=el("input");threshold.type="range";threshold.min="0";threshold.max="1";threshold.step=".05";threshold.value=".35";
+    const threshold=el("input");threshold.type="range";threshold.min="0";threshold.max="1";threshold.step=".05";threshold.value="0";
     threshold.setAttribute("aria-label","候補の最小信頼度");
-    const thresholdLabel=el("span","db-he-note","信頼度 35%");
+    const thresholdLabel=el("span","db-he-note","信頼度 0%");
     const controls=el("div","db-he-inline");controls.append(thresholdLabel,threshold);controls.hidden=true;
     const candidates=el("div","db-he-scroll");
     candidatePane.append(rightHead,inputRow,manualBox,controls,rightCount,candidates);
@@ -373,7 +382,8 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         const row=draft.rows.get(tag);
         elm.append(document.createTextNode(display(tag)));
         if(prefs.category)elm.append(el("span","db-he-detail"," / "+draft.categoryFor(tag)));
-        if(draft.isBlacklisted(tag))elm.append(el("span","db-he-blacklist","Blacklist"));
+        if(draft.isBlacklisted(tag))elm.append(el("span","db-he-blacklist",draft.isMandatoryBlacklisted(tag)?"Blacklist (強制)":"Blacklist"));
+        if(draft.blacklistRemove.has(tag))elm.append(el("span","db-he-detail","解除予定"));
         if(candidate&&row?.confidence!=null)elm.append(el("span","db-he-detail",Math.round(row.confidence*100)+"%"));
     }
     function tooltip(tag,action){
@@ -398,8 +408,10 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         menu.append(el("div","db-he-note",tag+" · 全画像共通の設定"));
         const exclude=el("button","","この画像から除外");exclude.type="button";
         exclude.onclick=()=>{draft.remove(tag);closeMenu();setMessage("");render();};menu.append(exclude);
-        const black=el("button","",draft.blacklistAdd.has(tag)?"Blacklist追加を取り消す":draft.isAlreadyBlacklisted(tag)?"Blacklist登録済み":"Blacklistに追加（全画像の出力から除外）");
-        black.type="button";black.disabled=draft.isAlreadyBlacklisted(tag);
+        const black=el("button","",draft.blacklistAdd.has(tag)?"Blacklist追加を取り消す":
+            draft.blacklistRemove.has(tag)?"Blacklist解除を取り消す":draft.isUserBlacklisted(tag)?"Blacklistから解除（全画像）":
+            draft.isMandatoryBlacklisted(tag)?"強制除外（変更不可）":"Blacklistに追加（全画像の出力から除外）");
+        black.type="button";black.disabled=!draft.canToggleBlacklist(tag);
         black.onclick=()=>{draft.toggleBlacklist(tag);closeMenu();setMessage("");render();};
         menu.append(black);
         const auto=row.auto_sub_category||"unclassified";
@@ -425,13 +437,21 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         chip.append(main,remove);return chip;
     }
     function candidateChip(tag){
-        const row=draft.rows.get(tag),restore=draft.original.has(tag)||draft.excluded.has(tag)||draft.sources.get(tag)?.has("復元");
-        const chip=el("span","db-he-chip candidate"+(restore?" restore":"")+(draft.isBlacklisted(tag)?" blacklisted":""));
-        const b=el("button",null);b.type="button";b.append(el("span","db-he-plus",restore?"↶":"+"));tagLabel(b,tag,{candidate:true});
-        b.title=tooltip(tag,restore?"クリックで復元":"クリックで追加");
-        b.disabled=busy||!draft.canAdd(tag,thresholdValue());
+        const row=draft.rows.get(tag),registered=draft.active(tag);
+        const restore=!registered&&(draft.original.has(tag)||draft.excluded.has(tag)||draft.sources.get(tag)?.has("復元"));
+        const chip=el("span","db-he-chip candidate"+(restore?" restore":"")+(draft.isBlacklisted(tag)?" blacklisted":"")+(registered?" unused":""));
+        const b=el("button",null);b.type="button";b.append(el("span","db-he-plus",registered?"✓":restore?"↶":"+"));tagLabel(b,tag,{candidate:true});
+        if(registered)b.append(el("span","db-he-detail","登録済み"));
+        b.title=tooltip(tag,registered?"登録済み":restore?"クリックで復元":"クリックで追加");
+        b.disabled=busy||registered||!draft.canAdd(tag,thresholdValue());
         b.onclick=()=>{if(!draft.add(tag,thresholdValue())){setMessage("追加タグは最大200件です。",true);return;}setMessage("");render();};
-        chip.append(b);return chip;
+        chip.append(b);
+        if(draft.isUserBlacklisted(tag)){
+            const clear=el("button","db-he-remove",draft.blacklistRemove.has(tag)?"↶":"解除");
+            clear.type="button";clear.title=draft.blacklistRemove.has(tag)?"Blacklist解除を取り消す":"Blacklistから解除（全画像）";
+            clear.disabled=busy;clear.onclick=()=>{draft.toggleBlacklist(tag);render();};chip.append(clear);
+        }
+        return chip;
     }
     function render(){
         if(!draft||detached){renderStatus();return;}
@@ -469,12 +489,14 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
             chapter(current,key,tags,registeredChip,tags.every(t=>unusedReason(draft,t,enabledCategories)));
         }
         if(!visible.length)current.append(el("p","db-he-note","表示対象のタグはありません。"));
-        const q=input.value.trim().toLowerCase();
-        const pool=[...draft.rows.keys()].filter(t=>!draft.active(t)&&
+        const foldSearch=v=>String(v||"").normalize("NFKC").toLowerCase().replace(/_/g," ").replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+        const q=foldSearch(input.value).trim();
+        const terms=q.split(/\s+/).filter(Boolean);
+        const pool=[...draft.rows.keys()].filter(t=>(!draft.active(t)||!!q||draft.isUserBlacklisted(t))&&
             ([...(draft.sources.get(t)||[])].some(s=>s!=="検索")||searchHits.has(t)));
         const valid=pool.filter(t=>!INVALID.has(draft.rows.get(t)?.status)||draft.original.has(t));
-        const available=valid.filter(t=>draft.canAdd(t,thresholdValue()));
-        const filtered=available.filter(t=>!q||searchHits.has(t)||t.includes(normalized(q))||translation(t).toLowerCase().includes(q));
+        const available=valid.filter(t=>draft.active(t)||draft.isUserBlacklisted(t)||draft.canAdd(t,thresholdValue()));
+        const filtered=available.filter(t=>!q||searchHits.has(t)||terms.every(term=>foldSearch(t).includes(term)||foldSearch(translation(t)).includes(term)));
         if(q){
             const rank=new Map([...searchHits].map((t,i)=>[t,i]));
             filtered.sort((a,b)=>(rank.get(a)??Infinity)-(rank.get(b)??Infinity));
@@ -548,7 +570,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         await withBusy(async()=>{
             setMessage("NAS に保存中…");const data=await request("/tags",payload);
             if(detached)return;
-            try{onSaved(data.item,payload.overrides,payload.blacklist_add);}finally{destroy();}
+            try{onSaved(data.item,payload.overrides,[...payload.blacklist_add,...payload.blacklist_remove]);}finally{destroy();}
         });
     }
     withBusy(async()=>{

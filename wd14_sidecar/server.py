@@ -75,7 +75,7 @@ class Tagger:
                 raise RuntimeError("WD model/label count mismatch")
             tags = [{"tag": row["name"], "confidence": float(score)}
                     for row, score in zip(self.labels, values)
-                    if row["category"] in ("0", "1", "3", "4", "5") and 0.05 <= score <= 1]
+                    if row["category"] in ("0", "1", "3", "4", "5") and 0 <= score <= 1]
             tags.sort(key=lambda r: -r["confidence"])
             return {"tags": tags[:2000], "model": self.model, "backend": self.backend,
                     "latency_ms": round((time.perf_counter()-start)*1000)}

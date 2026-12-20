@@ -383,6 +383,10 @@ def prepare(pid, hint=None):
                 for key in ("file_url", "large_file_url", "preview_file_url", "media_asset", "file_ext", "md5", "image_width", "image_height"):
                     if not current.get(key) and (old.get("post") or {}).get(key):
                         current[key] = old["post"][key]
+                for key in ("rating", "score"):
+                    if current.get(key) is None or current.get(key) == "":
+                        if key in (old.get("post") or {}):
+                            current[key] = old["post"][key]
                 meta["classified"] = {k: groups.get(k, []) for k in _GROUPS}
             else:
                 raise RuntimeError("Complete API metadata unavailable")
@@ -634,6 +638,8 @@ def _describe_tags(meta, candidates, min_confidence=0.35):
     original_groups = {cfg.normalize_tag(t): k for k in _GROUPS if k != "all"
                        for t in meta.get("classified", {}).get(k, [])}
     blacklist = db._get_blacklist_set()
+    user_blacklist = db._get_user_blacklist_set()
+    mandatory_blacklist = db._get_mandatory_blacklist_set()
     # The exact same filter is used on all output paths.
     allowed = set(db.DanbooruBrowser._filter_groups({"all": tags}, blacklist)["all"])
     snapshot = cfg.snapshot()
@@ -668,6 +674,8 @@ def _describe_tags(meta, candidates, min_confidence=0.35):
                      "current_override": overrides.get(tag) if group == "general" else None,
                      "confidence": confidence, "status": status,
                      "is_blacklisted": tag in tags and tag not in allowed,
+                     "is_user_blacklisted": tag in user_blacklist,
+                     "is_mandatory_blacklisted": db.is_mandatory_blacklisted(tag, mandatory_blacklist),
                      "is_original": tag in existing, "is_manual": tag in manual,
                      "is_excluded": tag in excluded})
     return rows
@@ -679,7 +687,7 @@ def _preview_meta(pid, fresh=False):
     pid = pid_of(pid)
     if is_upload_id(pid):
         raise ValueError("Danbooru source unavailable for uploaded images")
-    post = db.get_post_detail(int(pid)) if fresh else db._get_post_cached(int(pid))
+    post = db.get_post_detail(int(pid), fresh=True) if fresh else db._get_post_cached(int(pid))
     if not post or str(post.get("id")) != pid:
         raise RuntimeError("Complete Danbooru post metadata unavailable")
     groups, _ = db._classify_post_tags(post)
@@ -726,12 +734,16 @@ def parse_tags(pid, text="", min_confidence=0.35, include_existing=False, single
 
 
 def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_revision=None,
-                excluded_tags=None, create_archive=False, blacklist_add=None):
+                excluded_tags=None, create_archive=False, blacklist_add=None, blacklist_remove=None):
     from . import user_tag_config as cfg
-    if blacklist_add is None:
-        blacklist_add = []
-    if not isinstance(blacklist_add, list) or len(blacklist_add) > 200 or not all(isinstance(t, str) and _valid_manual_tag(cfg.normalize_tag(t)) for t in blacklist_add):
-        raise ValueError("Invalid blacklist tag list")
+    blacklist_add = [] if blacklist_add is None else blacklist_add
+    blacklist_remove = [] if blacklist_remove is None else blacklist_remove
+    for values in (blacklist_add, blacklist_remove):
+        if not isinstance(values, list) or len(values) > 200 or not all(
+                isinstance(t, str) and _valid_manual_tag(cfg.normalize_tag(t)) for t in values):
+            raise ValueError("Invalid blacklist tag list")
+    if {cfg.normalize_tag(t) for t in blacklist_add} & {cfg.normalize_tag(t) for t in blacklist_remove}:
+        raise ValueError("Conflicting blacklist changes")
     if mode not in ("upsert", "replace", "remove"):
         raise ValueError("Invalid manual tag update mode")
     if manual_tags is None:
@@ -810,12 +822,13 @@ def update_tags(pid, manual_tags=None, overrides=None, mode="upsert", expected_r
         blocked = {cfg.normalize_tag(t) for t in blacklist_add}
         if not blocked <= allowed_tags:
             raise ValueError("Blacklist registration requires a registered tag")
-        if blocked:
+        unblocked = {cfg.normalize_tag(t) for t in blacklist_remove}
+        if blocked or unblocked:
             from . import danbooru_browser as db
-            db.add_output_blacklist(blocked)
+            db.update_output_blacklist(blocked, unblocked)
         if changes:
             cfg.update_mappings(changes)
-        if result != old or exclusions != old_excluded or changes or created or blocked:
+        if result != old or exclusions != old_excluded or changes or created or blocked or unblocked:
             meta["manual_tags"] = result
             meta["excluded_tags"] = exclusions
             meta["manual_revision"] = revision + 1
@@ -920,6 +933,7 @@ def _list_entry(meta):
     original_saved = _original_saved(meta)
     return {"id": meta["id"], "source": meta.get("source", "danbooru"),
             "name": meta.get("name", ""), "uploaded_at": meta.get("uploaded_at"),
+            "rating": post.get("rating", ""), "score": post.get("score"),
             "post_url": meta.get("post_url", ""), "tags": post.get("tag_string", ""),
             "file_url": post.get("file_url", ""), "large_url": post.get("large_file_url", ""),
             "preview_url": post.get("preview_file_url", ""),
@@ -1121,7 +1135,7 @@ def register_routes(routes):
     async def history_tags(request):
         return await edit_request(request, lambda pid, b: {"item": update_tags(
             pid, b.get("manual_tags"), b.get("overrides"), b.get("mode", "upsert"), b.get("expected_revision"),
-            b.get("excluded_tags"), b.get("create_archive") is True, b.get("blacklist_add"))})
+            b.get("excluded_tags"), b.get("create_archive") is True, b.get("blacklist_add"), b.get("blacklist_remove"))})
 
     @routes.post("/danbooru_anima/history/{pid}/repair_original")
     async def history_repair_original(request):

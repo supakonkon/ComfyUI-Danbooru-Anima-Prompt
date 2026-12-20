@@ -11,53 +11,20 @@ Compose project. Preserve the existing application service and mounts.
 The same network namespace allows the ComfyUI process to contact the
 sidecar at `127.0.0.1:8190` without publishing a port.
 
-Create the model directory once with UID/GID 3000:
-
-```sh
-sudo install -d -m 0755 -o 3000 -g 3000 /mnt/HGST_4T/Models/image/wd14
-```
-
-```yaml
-  wd14:
-    image: local/danbooru-wd14:eva02-cpu
-    pull_policy: build
-    build:
-      context: /mnt/Airiel/docker/comfy_modal/custom_nodes/ComfyUI-Danbooru-Anima-Prompt/wd14_sidecar
-      dockerfile: Dockerfile
-    container_name: comfy_wd14
-    restart: unless-stopped
-    user: "3000:3000"
-    network_mode: container:gluetun_tw
-    cap_drop: [ALL]
-    environment:
-      TZ: Asia/Tokyo
-      PYTHONUNBUFFERED: "1"
-      HF_HOME: /models
-      WD14_MODEL_PROFILE: eva02
-      WD14_BACKEND: cpu
-      WD14_THREADS: "4"
-    volumes:
-      - type: bind
-        source: /mnt/HGST_4T/Models/image/wd14
-        target: /models
-        bind:
-          create_host_path: false
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8190/health', timeout=3)"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-```
-
-Save and deploy the existing stack in Dockge. The `wd14` service appears
-in the same stack with separate status and logs. The stack does not need
-a second Compose file.
+Use the existing dedicated POSIX dataset `/mnt/HGST_4T/Models/wd14`,
+mounted as `/models` for UID/GID 3000. Do not change ownership or ACLs of a
+shared image-model dataset. The NAS deployment uses an inline Dockerfile
+and the pinned `server.py` in the existing Dockge stack; it must not depend
+on a custom-node checkout path as a host build context. The `wd14`
+service remains visible in Dockge with its own status and logs.
 
 Use **WD14 推論** in the tag editor. The first request downloads
 `SmilingWolf/wd-eva02-large-tagger-v3` model and labels from Hugging Face
 into the persistent cache, then loads the CPU ONNX session. This is large
 and can take considerably longer than subsequent inference. The health
-endpoint is live before the model is loaded. Inference never registers tags
+endpoint is live before the model is loaded. The confidence slider starts at 0%; the sidecar returns up to 2000
+non-rating tags sorted by score, including values below 0.05.
+Inference never registers tags
 or creates usage events: choose individual chips and save explicitly.
 
 The `WD14_MODEL_PROFILE` selects the preprocessing/model contract;

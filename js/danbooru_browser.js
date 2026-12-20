@@ -5,7 +5,8 @@ import "./00_anima_queue_snapshot.js?v=4";
 import "./00_anima_theme.js";
 import "./00_anima_fav_grid.js";
 import "./anima_collapse_outputs.js";
-import { openHistoryTagEditor as openHistoryTagEditorPanel } from "./history_tag_editor.js?v=5";
+import { openHistoryTagEditor as openHistoryTagEditorPanel } from "./history_tag_editor.js?v=6";
+import { ratingMode, ratingsFor, historyRows } from "./browser_history_view.js";
 // 模块级变量，跟踪事件监听器引用，避免 onNodeCreated 重复添加
 let _pageKeyHandlerInstalled = false;
 // 全局翻译缓存（跨节点共享，避免作用域问题）
@@ -922,6 +923,7 @@ app.registerExtension({
             let _searchGen = 0;
             let currentPosts = [];
             let _historyMode = false, _historyPage = 1, _historyRows = [];
+            let _historyQueryText = "", _historySortMode = "latest";
             let _lastArchiveImagePost = null, _tagOverlayPost = null, _tagOverlaySeq = 0;
             let _historyEditor = null;
             const _historyImageUrl = (post, kind) => {
@@ -937,17 +939,6 @@ app.registerExtension({
             const _historyTime = value => {
                 const t = Date.parse(value || "");
                 return Number.isFinite(t) ? t : -Infinity;
-            };
-            const _historySortRows = (rows, mode, query) => {
-                const terms = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
-                const count = p => Number(p.use_count) || 0;
-                const latest = (a,b) => _historyTime(b.last_used||b.uploaded_at) - _historyTime(a.last_used||a.uploaded_at);
-                const edited = (a,b) => _historyTime(b.manual_updated_at||b.uploaded_at) - _historyTime(a.manual_updated_at||a.uploaded_at);
-                return rows.filter(p => terms.every(t => (String(p.id) + " " + (p.name||"") + " " + (Array.isArray(p.classified?.all) ? p.classified.all.join(" ") :
-                    (p.tags || "") + " " + (p.manual_tags || []).join(" "))).toLowerCase().includes(t)))
-                    .sort((a,b) => (mode === "count" ? count(b)-count(a) || latest(a,b) : mode === "edited" ?
-                        edited(a,b) || latest(a,b) : latest(a,b) || count(b)-count(a))
-                        || Number(b.id)-Number(a.id));
             };
             const _historyTimeLabel = value => {
                 const t = _historyTime(value);
@@ -1024,7 +1015,8 @@ app.registerExtension({
                 try {
                     const state = {
                         query: _dbStateQuery, input: _dbStateInput,
-                        page: _dbStatePage, hot: _dbStateHot, tail: _dbStateTail
+                        page: _dbStatePage, hot: _dbStateHot, tail: _dbStateTail,
+                        mode: _historyMode?"history":"danbooru", historyQuery:_historyQueryText, historySort:_historySortMode
                     };
                     // Single selection is the supported restoration target. Do not overwrite
                     // the workflow's multi-select/fusion widgets with a single-selection snapshot.
@@ -1063,6 +1055,7 @@ app.registerExtension({
                     let q = (window._adexDbSearch || "").trim();
                     if (q && searchInput) {
                         window._adexDbSearch = "";
+                        if(_historyMode)leaveHistoryMode();
                         searchInput.value = q;
                         if (typeof doSearch === "function") doSearch(1, q);
                         return;
@@ -1073,6 +1066,7 @@ app.registerExtension({
                     if (!msg || msg.site !== "danbooru" || !msg.q || !msg.t || node._opvSearchT === msg.t) return;
                     if (Date.now() - Number(msg.t) > 12000) return;
                     node._opvSearchT = msg.t;
+                    if(_historyMode)leaveHistoryMode();
                     searchInput.value = msg.q;
                     if (typeof doSearch === "function") doSearch(1, msg.q);
                 } catch(e) {}
@@ -1089,17 +1083,7 @@ app.registerExtension({
                 if (!ratingWidget) return;
                 try {
                     const state = JSON.parse(ratingWidget.value || "{}");
-                    if (state.all !== undefined) _ratAll.checked = state.all;
-                    allCb.checked = _ratAll.checked;
-                    if (state.ratings) {
-                        _activeRatings.clear();
-                        for (const val of state.ratings) _activeRatings.add(val);
-                        for (const cb of ratingCbs) cb.checked = false;
-                        for (const val of state.ratings) {
-                            const idx = ["general", "sensitive", "questionable", "explicit"].indexOf(val);
-                            if (idx >= 0) ratingCbs[idx].checked = true;
-                        }
-                    }
+                    setRatingMode(ratingMode(state.all===true,state.ratings||[]));
                 } catch {}
             };
 
@@ -3001,41 +2985,23 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             favBtn.onclick = openFavPopup;
             // ── 分级过滤复选框（仿 D站画廊） ──
             const _activeRatings = new Set();
-            const RATING_MAP = { "general": "普通", "sensitive": "敏感", "questionable": "可疑", "explicit": "深度" };
             const _ratAll = { checked: true };
-            const ratingBar = $el("div", { style: { display: "flex", gap: "6px", alignItems: "center", fontSize: "16px" } });
-            const allCb = $el("input", { type: "checkbox", checked: true, style: { margin: "0 2px 0 4px", cursor: "pointer" } });
-            allCb.onchange = () => {
+            let _ratingMode = "all";
+            const ratingBar = $el("div", { style: { display: "flex", gap: "8px", alignItems: "center", fontSize: "14px", flexWrap:"wrap" } });
+            const ratingRadios = {};
+            function setRatingMode(mode){
+                _ratingMode=mode;
+                _ratAll.checked=mode==="all";
                 _activeRatings.clear();
-                _ratAll.checked = allCb.checked;
-                for (const cb of ratingCbs) cb.checked = false;
-                if (!_ratAll.checked && _activeRatings.size === 0) {
-                    // 取消"所有"且未选具体分级 → 自动恢复"所有"
-                    allCb.checked = true; _ratAll.checked = true;
-                }
-                doSearch(1);
-                saveRatingState();
-            };
-            ratingBar.appendChild(allCb);
-            ratingBar.appendChild($el("span", { textContent: animaTxt("所有"), style: { color: "#c9c9d1", cursor: "pointer" },
-                onclick: () => { allCb.checked = !allCb.checked; allCb.onchange(); } }));
-            const ratingCbs = [];
-            for (const val of ["general", "sensitive", "questionable", "explicit"]) {
-                const cb = $el("input", { type: "checkbox", checked: false, style: { margin: "0 2px 0 4px", cursor: "pointer" } });
-                ratingCbs.push(cb);
-                cb.onchange = () => {
-                    _ratAll.checked = false; allCb.checked = false;
-                    if (cb.checked) _activeRatings.add(val);
-                    else _activeRatings.delete(val);
-                    if (_activeRatings.size === 0) { _ratAll.checked = true; allCb.checked = true; }
-                    doSearch(1);
-                    saveRatingState();
-                };
-                ratingBar.appendChild(cb);
-                const lbl = RATING_MAP[val];
-                const clr = { "general": "#4caf50", "sensitive": "#6ee7b7", "questionable": "#fbbf24", "explicit": "#f87171" }[val];
-                ratingBar.appendChild($el("span", { textContent: animaTxt(lbl), style: { color: clr, cursor: "pointer" },
-                    onclick: () => { cb.checked = !cb.checked; cb.onchange(); } }));
+                ratingsFor(mode).forEach(v=>_activeRatings.add(v));
+                Object.entries(ratingRadios).forEach(([k,cb])=>{cb.checked=k===mode;});
+            }
+            for (const [mode,label] of [["all","すべて"],["explicit","NSFW (explicit)"],["non_explicit","NSFW以外"]]) {
+                const cb=$el("input",{type:"radio",name:"db-rating-"+node.id,checked:mode==="all"});
+                ratingRadios[mode]=cb;
+                cb.onchange=()=>{if(!cb.checked)return;setRatingMode(mode);saveRatingState();doSearch(1);};
+                const item=$el("label",{style:{display:"flex",alignItems:"center",gap:"3px",cursor:"pointer",whiteSpace:"nowrap"}});
+                item.append(cb,document.createTextNode(label));ratingBar.append(item);
             }
 
             // ── 模糊搜下拉 ──
@@ -3123,48 +3089,6 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     );
                     acList.appendChild(row);
                 }
-                // "搜云端"按钮——本地结果少于 6 个时显示
-                if (normalItems.length < 6) {
-                    const _q = tokenQ || (_acPick && _acPick.q) || "";
-                    const btn = $el("div", {
-                        textContent: animaTxt(_semanticActive ? "🧠 语义搜索" : "☁️ 搜云端（语义匹配）"),
-                        style: { padding: "6px 8px", cursor: "pointer", textAlign: "center", color: "#ce93d8", fontSize: "11px", borderTop: "1px solid var(--anima-line)" },
-                        onclick: async () => {
-                            if (!_vecReady) {
-                                const ok = await _ensureVecReady();
-                                if (!ok) return;
-                            }
-                            btn.textContent = animaTxt("⏳ 搜索中...");
-                            try {
-                                let tags;
-                                if (_semanticActive) {
-                                    const r = await fetch("/danbooru_anima/vec_search", {
-                                        method: "POST", headers: { "Content-Type": "application/json" },
-                                        body: JSON.stringify({ query: _q, top_k: 20 }),
-                                    });
-                                    const d = await r.json();
-                                    tags = (d.tags || []).map(t => ({
-                                        tag: t.name,
-                                        cn: t.cn_name,
-                                        src: `🧠 ${(t.score * 100).toFixed(0)}%`,
-                                    }));
-                                } else {
-                                    const r = await fetch("/danbooru_anima/fuzzy_tags", {
-                                        method: "POST", headers: { "Content-Type": "application/json" },
-                                        body: JSON.stringify({ query: _q, cloud: true }),
-                                    });
-                                    const d = await r.json();
-                                    tags = d.tags || [];
-                                }
-                                acCache[_q] = tags;
-                                showAc(tags, false, _q);
-                            } catch { showAc(normalItems, false, _q); }
-                        },
-                        onmouseover: () => { btn.style.background = "var(--anima-line)"; },
-                        onmouseout: () => { btn.style.background = "transparent"; },
-                    });
-                    acList.appendChild(btn);
-                }
                 acList.style.display = "block";
             };
 
@@ -3172,6 +3096,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             let _searchTimer = null;
             let _acSeq = 0;
             searchInput.oninput = () => {
+                if(_historyMode){++_acSeq;clearTimeout(_searchTimer);acList.style.display="none";_historyQueryText=searchInput.value;_dbSaveState();showHistoryPage(1);return;}
                 const tok = _tokenAt(searchInput);
                 if (!tok.q) { clearTimeout(_searchTimer); acList.style.display = "none"; return; }
                 const seq = ++_acSeq;
@@ -3221,6 +3146,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             };
             searchInput.onkeydown = (e) => {
                 if (e.key === "Enter") {
+                    if(_historyMode){e.preventDefault();doSearch(1);return;}
                     clearTimeout(_searchTimer);
                     const q = searchInput.value.trim();
                     if (!q) return;
@@ -3273,11 +3199,21 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             const sortBar = $el("div", { className: "db-sortbar", style: { display: "none", gap: "6px", padding: "6px 10px", background: "linear-gradient(165deg,var(--anima-well) 0%,var(--anima-bg-deep) 72%)", borderBottom: "1px solid var(--anima-line)", flexShrink: 0 } });
             var _sortBtns = {};
             function _updateSort() {
-                Object.keys(_sortBtns).forEach(function(k){var b=_sortBtns[k];b.style.background=k===_sortOrder?"var(--anima-line)":"transparent";b.style.color=k===_sortOrder?"var(--anima-accent-soft)":"var(--anima-mute)";});
-                localStorage.setItem("db_sort", _sortOrder);
+                const current=_historyMode?({latest:"id:desc",count:"score",edited:"edited"}[_historySortMode]||"id:desc"):_sortOrder;
+                Object.entries(_sortBtns).forEach(([key,b])=>{
+                    b.style.display=key==="edited"&&!_historyMode?"none":"";
+                    b.textContent=key==="edited"?"タグ編集順":key==="score"?(_historyMode?"使用回数":"評価"):(_historyMode?"最新使用":"時期");
+                    b.style.background=key===current?"var(--anima-line)":"transparent";
+                    b.style.color=key===current?"var(--anima-accent-soft)":"var(--anima-mute)";
+                });
+                if(!_historyMode)localStorage.setItem("db_sort",_sortOrder);
             }
-            [{v:"id:desc",l:animaTxt("🕐 时间")},{v:"score",l:animaTxt("⭐ 评分")}].forEach(function(s){
-                var sb=$el("span",{textContent:s.l,style:{padding:"6px 16px",borderRadius:"8px",fontSize:"14px",cursor:"pointer",fontWeight:"bold",color:s.v===_sortOrder?"var(--anima-accent-soft)":"var(--anima-mute)",background:s.v===_sortOrder?"var(--anima-line)":"transparent"},onclick:function(){_sortOrder=s.v;_updateSort();doSearch(1);}});
+            [{v:"id:desc"},{v:"score"},{v:"edited"}].forEach(function(s){
+                var sb=$el("button",{type:"button",style:{padding:"6px 12px",borderRadius:"8px",fontSize:"14px",cursor:"pointer",fontWeight:"bold",border:"none"},onclick:function(){
+                    if(_historyMode){_historySortMode=({ "id:desc":"latest",score:"count",edited:"edited"})[s.v];_dbSaveState();}
+                    else _sortOrder=s.v;
+                    _updateSort();doSearch(1);
+                }});
                 _sortBtns[s.v]=sb;sortBar.appendChild(sb);
             });
             _updateSort();
@@ -3331,7 +3267,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             sortBar.style.display = "flex";
             sortBar.style.flexWrap = "wrap";
             // 按钮状态稍后由节点初始化时设置
-            const refreshBtn = $el("button", { textContent: "🔄", title: animaTxt("强制刷新（绕过缓存，加载最新图片）"), style: { padding: "5px 14px", borderRadius: "10px", border: "1px solid rgba(var(--anima-accent-rgb),0.4)", background: "transparent", color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "15px" }, onclick: async () => { _endReached = false; clearTimeout(_searchTimer); searchInput.value = ""; _currentForceTags = null; refreshBtn.textContent = "⟳"; refreshBtn.style.pointerEvents = "none"; try { await doSearch(1, null, false, true); } catch(e) {} refreshBtn.textContent = "🔄"; refreshBtn.style.pointerEvents = ""; _showRefreshToast(); } });
+            const refreshBtn = $el("button", { textContent: "🔄", title: animaTxt("强制刷新（绕过缓存，加载最新图片）"), style: { padding: "5px 14px", borderRadius: "10px", border: "1px solid rgba(var(--anima-accent-rgb),0.4)", background: "transparent", color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "15px" }, onclick: async () => { if(_historyMode){await openUsageHistory();return;} _endReached = false; clearTimeout(_searchTimer); searchInput.value = ""; _currentForceTags = null; refreshBtn.textContent = "⟳"; refreshBtn.style.pointerEvents = "none"; try { await doSearch(1, null, false, true); } catch(e) {} refreshBtn.textContent = "🔄"; refreshBtn.style.pointerEvents = ""; _showRefreshToast(); } });
             // 刷新完成提示
             let _refreshToastTimer = null;
             const _showRefreshToast = () => {
@@ -3350,19 +3286,11 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             let _bookmarkBeforeId = 0;
             let _bookmarkMark = false;
             const _applyDbRating = (ratingStr) => {
-                const vals = ["general", "sensitive", "questionable", "explicit"];
-                const parts = String(ratingStr || "").split(",").map(function(s){ return s.trim(); }).filter(Boolean);
-                _activeRatings.clear();
-                for (var _ri = 0; _ri < ratingCbs.length; _ri++) ratingCbs[_ri].checked = false;
-                if (!parts.length) { _ratAll.checked = true; allCb.checked = true; return; }
-                _ratAll.checked = false; allCb.checked = false;
-                parts.forEach(function(p) {
-                    var i = vals.indexOf(p);
-                    if (i >= 0) { ratingCbs[i].checked = true; _activeRatings.add(p); }
-                });
-                if (_activeRatings.size === 0) { _ratAll.checked = true; allCb.checked = true; }
+                setRatingMode(ratingMode(!ratingStr,String(ratingStr||"").split(",").map(x=>x.trim()).filter(Boolean)));
+                saveRatingState();
             };
             const _openDbBookmark = (bm) => {
+                if(_historyMode)leaveHistoryMode();
                 searchInput.value = String((bm && bm.tags) || "");
                 _applyDbRating(bm && bm.rating);
                 if (_hotActive) { _hotActive = false; try { Object.assign(hotBtn.style, _DEF_STYLE); } catch (eH) {} }
@@ -3381,13 +3309,24 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 style: { padding: "10px 12px", borderRadius: "6px", border: "none", background: "transparent", color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "18px" }
             });
             bmBtn.onclick = function() { if (window.animaBm) window.animaBm.show("danbooru", _openDbBookmark); };
-            const historyBtn = $el("button", {
-                textContent: "🕘", title: "使用履歴",
-                style: { padding: "10px 12px", border: "none", background: "transparent",
-                    color: "var(--anima-accent-soft)", cursor: "pointer", fontSize: "18px" }
-            });
-            historyBtn.onclick = () => _historyMode ? closeUsageHistory() : openUsageHistory();
-            searchBar.append(searchInput, acList, searchBtn, refreshBtn, hotBtn, semBtn, bmBtn, favBtn, historyBtn, ratingBar);
+            const modeBar=$el("div",{style:{display:"flex",alignItems:"center",gap:"4px",flexShrink:0}});
+            const historyBtn=$el("button",{type:"button",textContent:"履歴",title:"NASの保存済み画像",style:{padding:"8px 12px",borderRadius:"6px",cursor:"pointer"}});
+            const danbooruBtn=$el("button",{type:"button",textContent:"Danbooru",title:"Danbooruを検索",style:{padding:"8px 12px",borderRadius:"6px",cursor:"pointer"}});
+            historyBtn.onclick=()=>{if(!_historyMode)openUsageHistory();};
+            danbooruBtn.onclick=()=>{if(_historyMode)closeUsageHistory();};
+            const remoteFavBtn=$el("button",{type:"button",textContent:"D★",title:"Danbooruアカウントのお気に入りを表示",style:{padding:"7px 10px",borderRadius:"6px",cursor:"pointer"}});
+            remoteFavBtn.onclick=async()=>{
+                try{
+                    const r=await fetch("/danbooru_anima/danbooru_auth"),d=await r.json();
+                    if(!r.ok||!d.username||!d.api_key||!d.user_id)throw Error("Danbooru の認証設定が必要です");
+                    if(_historyMode)leaveHistoryMode();
+                    _hotActive=false;Object.assign(hotBtn.style,_DEF_STYLE);
+                    searchInput.value="fav:"+d.username;_currentForceTags=null;
+                    doSearch(1);
+                }catch(e){window.alert(e.message||String(e));}
+            };
+            modeBar.append(historyBtn,danbooruBtn);
+            searchBar.append(modeBar,searchInput,acList,searchBtn,refreshBtn,hotBtn,bmBtn,favBtn,remoteFavBtn,ratingBar);
             // 排序栏插入到搜索栏下方
             // 等 DOM 挂载后插入排序栏
             setTimeout(function(){if(searchBar.parentNode)searchBar.parentNode.insertBefore(sortBar, searchBar.nextSibling);}, 100);
@@ -3487,6 +3426,34 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 if (_bigOpen) {
                     _bigOpen.hidden = _tagOverlayPost?.source==="upload";
                     _bigOpen.onclick = () => { window.open(_lastPostUrl || "https://danbooru.donmai.us/", "_blank"); };
+                }
+                const remote = overlayContent.querySelector(".db-tag-remote-fav");
+                if (remote && _tagOverlayPost) {
+                    const pid=Number(_tagOverlayPost.id);
+                    let favorited=false;
+                    const call=async action=>{
+                        remote.disabled=true;remote.textContent="Danbooru ★ 確認中…";
+                        try {
+                            const response=await fetch("/danbooru_anima/danbooru_favorite",{
+                                method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pid,action})});
+                            const data=await response.json();
+                            if(!response.ok||!data.success)throw Error(data.error||"HTTP "+response.status);
+                            if(!remote.isConnected)return;
+                            favorited=!!data.favorited;
+                            remote.textContent=!data.configured?"Danbooru 認証未設定":favorited?"Danbooru ★ 解除":"Danbooru ☆ 登録";
+                            remote.disabled=!data.configured;
+                            remote.title="Danbooruアカウントのお気に入り（ローカルお気に入りとは別）";
+                        }catch(e){
+                            if(!remote.isConnected)return;
+                            remote.textContent="Danbooru ★ 再確認";
+                            remote.title=e.message||String(e);
+                            remote.disabled=false;
+                            remote.onclick=()=>{remote.onclick=toggle;call("status");};
+                            if(action!=="status")alert(remote.title);
+                        }
+                    };
+                    const toggle=()=>call(favorited?"remove":"add");
+                    remote.onclick=toggle;call("status");
                 }
                 const _bigOrig = overlayContent.querySelector(".db-tag-big-orig");
                 if (_bigOrig) {
@@ -3912,18 +3879,13 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             container.appendChild(fusionBar);
             container.appendChild(pageToolbar);
             const historyControls = $el("div", {style:{display:"none",flexShrink:0,alignItems:"center",gap:"8px",padding:"5px 8px",flexWrap:"wrap",borderBottom:"1px solid var(--anima-line)"}});
-            const historyTitle = $el("strong", {textContent:"使用履歴",style:{fontSize:"14px",color:"var(--anima-accent-soft)"}});
-            const historyQuery = $el("input", {placeholder:"履歴を検索（タグ・Post ID）",style:{flex:"1 1 160px",minWidth:"0",padding:"5px 8px",color:"#e0e0e0",background:"var(--anima-bg-deep)",border:"1px solid var(--anima-line)",borderRadius:"4px"}});
-            const historySort = $el("select", {style:{padding:"5px 8px",color:"#e0e0e0",background:"var(--anima-bg-deep)",border:"1px solid var(--anima-line)",borderRadius:"4px"}});
-            historySort.innerHTML = '<option value="latest">最新使用順</option><option value="count">使用回数順</option><option value="edited">最新タグ編集順</option>';
-            historySort.value = "latest";
             const repairHistoryBtn = $el("button",{type:"button",textContent:"原本不足を修復",title:"履歴の原画像を再取得（使用回数・タグは変更しません）",style:{padding:"5px 9px",whiteSpace:"nowrap"}});
             const uploadHistoryBtn=$el("button",{type:"button",textContent:"＋ 画像を追加",title:"画像を選択、または履歴グリッドにドロップ"});
             const uploadFile=$el("input",{type:"file",accept:"image/png,image/jpeg,image/webp,image/gif,image/avif",multiple:true});
             uploadFile.style.display="none";
             uploadHistoryBtn.onclick=()=>uploadFile.click();
             uploadFile.onchange=()=>{uploadImages([...uploadFile.files]);uploadFile.value="";};
-            historyControls.append(historyTitle, historyQuery, historySort, uploadHistoryBtn, repairHistoryBtn, uploadFile);
+            historyControls.append(uploadHistoryBtn, repairHistoryBtn, uploadFile);
             gridContainer.addEventListener("dragover",e=>{
                 if(_historyMode&&e.dataTransfer?.types?.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect="copy";}
             });
@@ -4289,10 +4251,13 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 });
             }
             let _currentForceTags = null;
-            node.__dbSearch = (q) => { try { searchInput.value = q; _currentForceTags = null; doSearch(1); } catch(e){} };
+            node.__dbSearch = (q) => { try { if(_historyMode)leaveHistoryMode();searchInput.value = q; _currentForceTags = null; doSearch(1); } catch(e){} };
                 const doSearch = async (page = 1, forceTags = null, append = false, force = false, tail = false, keepSelection = false) => {
                 _dbHideHover();
-                if (_historyMode) leaveHistoryMode();
+                if (_historyMode) {
+                    if(forceTags!==null)searchInput.value=String(forceTags);
+                    _historyQueryText=searchInput.value;_dbSaveState();showHistoryPage(page);return;
+                }
                 const _gen = append ? _searchGen : (++_searchGen);
                 if (!append) { doSearch._scoreRetry = 0; doSearch._scoreRetrying = false; }
                 isLoading = true;
@@ -4819,7 +4784,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         style: { position: "absolute", top: "3px", left: "3px", background: "rgba(0,0,0,0.8)", color: "#ff6b6b", padding: "2px 6px", borderRadius: "3px", fontSize: "12px", fontWeight: "bold", zIndex: 2 }
                     }) : null;
                     const scoreBadge = $el("span", { className: "db-hover-badge",
-                        textContent: `★${post.score ?? 0}`,
+                        textContent: post._archiveHistory?"使用 "+(Number(post.use_count)||0):`★${post.score ?? 0}`,
                         style: { position: "absolute", top: "3px", right: "3px", background: "rgba(0,0,0,0.8)", color: "#fbbf24", padding: "2px 6px", borderRadius: "3px", fontSize: "16px", fontWeight: "bold" }
                     });
                     const rc = { s: "#4caf50", q: "#fbbf24", e: "#f87171" };
@@ -5309,7 +5274,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             const HISTORY_PAGE_SIZE = 40;
             let _historyLoading = false;
             let _historyError = "";
-            const _historyMatches = () => _historySortRows(_historyRows,historySort.value,historyQuery.value);
+            const _historyMatches = () => historyRows(_historyRows,_historySortMode,_historyQueryText,_ratingMode,tag=>animaTagTranslation(tag,_globalTagTranslations[tag]||""));
             const _historyPages = () => Math.max(1,Math.ceil(_historyMatches().length/HISTORY_PAGE_SIZE));
             const _historyMessage = text => {
                 gridContainer.replaceChildren($el("div",{textContent:text,style:{gridColumn:"1/-1",padding:"24px",textAlign:"center",color:"#e2e8f0"}}));
@@ -5396,7 +5361,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                         }catch(e){failed.push(file.name+": "+e.message);}
                     }
                     if(_historyMode){
-                        historyQuery.value="";showHistoryPage(1);
+                        _historyQueryText=searchInput.value="";_dbSaveState();showHistoryPage(1);
                         pageInfo.textContent="画像登録 "+uploaded.length+" 件・失敗 "+failed.length+" 件";
                         pageInfo.title=failed.join("\n");
                         if(files.length===1&&uploaded.length)openHistoryTagEditor(uploaded[0]);
@@ -5531,45 +5496,42 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     button.disabled=false;
                 }
             };
-            historyQuery.oninput = historySort.onchange = () => showHistoryPage(1);
+            function updateModeControls(){
+                historyBtn.setAttribute("aria-pressed",String(_historyMode));
+                danbooruBtn.setAttribute("aria-pressed",String(!_historyMode));
+                historyBtn.style.background=_historyMode?"var(--anima-line)":"transparent";
+                danbooruBtn.style.background=!_historyMode?"var(--anima-line)":"transparent";
+                hotBtn.style.display=_historyMode?"none":"";
+                bmBtn.style.display=_historyMode?"none":"";
+                searchInput.placeholder=_historyMode?"履歴を検索（タグ・日本語・ID）":"Danbooru タグ検索";
+                _updateSort();
+            }
             function leaveHistoryMode() {
-                _historyMode = false;
-                _historyLoading = false;
-                _historyRows = [];
-                _historyError = "";
-                historyControls.style.display = "none";
-                historyBtn.setAttribute("aria-pressed","false");
-                historyBtn.title = "使用履歴";
-                historyBtn.style.background = "transparent";
-                gridContainer.style.gridTemplateColumns = "repeat(auto-fill, minmax(min(150px, 100%), 1fr))";
-                jumpBtn.disabled = false;
-                _lastArchiveImagePost = null;
+                _historyQueryText=searchInput.value;
+                _historyMode=false;_historyLoading=false;_historyRows=[];_historyError="";
+                historyControls.style.display="none";updateModeControls();_dbSaveState();
+                gridContainer.style.gridTemplateColumns="repeat(auto-fill, minmax(min(150px, 100%), 1fr))";
+                jumpBtn.disabled=false;_lastArchiveImagePost=null;
             }
             const closeUsageHistory = () => {
-                const page = _dbStatePage || 1, query = _dbStateQuery, tail = _dbStateTail;
-                searchInput.value = _dbStateInput;
-                _hotActive = _dbStateHot;
-                Object.assign(hotBtn.style,_hotActive ? _HOT_STYLE : _DEF_STYLE);
+                const page=_dbStatePage||1,query=_dbStateQuery,tail=_dbStateTail;
+                leaveHistoryMode();searchInput.value=_dbStateInput;
+                _hotActive=_dbStateHot;Object.assign(hotBtn.style,_hotActive?_HOT_STYLE:_DEF_STYLE);
                 return doSearch(page,query,false,false,tail,true);
             };
             const openUsageHistory = async () => {
                 _dbHideHover();
-                const gen = ++_searchGen;
-                _historyMode = true;
-                _historyLoading = true;
-                _historyError = "";
-                _historyRows = [];
-                isLoading = false;
-                searchBtn.textContent = "🔍";
-                historyBtn.setAttribute("aria-pressed","true");
-                historyBtn.title = "通常検索へ戻る";
-                historyBtn.style.background = "var(--anima-line)";
-                historyControls.style.display = "flex";
-                repairHistoryBtn.disabled = true;
-                historySort.value = "latest";
-                historyQuery.value = "";
+                const gen=++_searchGen;
+                // Stop queued remote autocomplete and preserve the other mode's query.
+                ++_acSeq;clearTimeout(_searchTimer);acList.style.display="none";
+                if(!_historyMode){_dbStateInput=searchInput.value;searchInput.value=_historyQueryText;}
+                _historyMode=true;_historyLoading=true;_historyError="";_historyRows=[];
+                isLoading=false;searchBtn.textContent="🔍";
+                updateModeControls();_dbSaveState();
+                historyControls.style.display="flex";repairHistoryBtn.disabled=true;
                 gridContainer.style.gridTemplateColumns = "repeat(auto-fill, minmax(min(220px, 100%), 1fr))";
                 gridContainer.querySelectorAll("img").forEach(im => _dbIO.unobserve(im));
+                sortBar.style.display="flex";
                 pageStatus.textContent = "使用履歴を取得中…";
                 prevBtn.disabled = nextBtn.disabled = lastBtn.disabled = jumpBtn.disabled = true;
                 _historyMessage("読み込み中…");
@@ -5618,6 +5580,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 if(_bigUrl&&!_lastIsVideo)html+='<button type="button" class="db-tag-big-orig" style="'+btnStyle+'">原画像を表示</button>';
                 if(_bigUrl)html+='<button type="button" class="db-tag-big-save" style="'+btnStyle+'">画像を保存</button>';
                 html+='<button type="button" class="db-tag-big-open" style="'+btnStyle+'">元の投稿を開く</button>'
+                    +(_tagOverlayPost?.source!=="upload"?'<button type="button" disabled class="db-tag-remote-fav" style="'+btnStyle+'">Danbooru ★ 確認中…</button>':'')
                     +'<button type="button" class="db-tag-edit" style="'+btnStyle+'background:var(--anima-accent-sky,#3265a6);color:#fff;border-color:var(--anima-accent-sky,#6da5e9);">＋ タグ編集</button></div></div>';
                 html += '<div style="font-size:13px;line-height:2.2;">';
                 const L = (label, tags, color, catKey) => {
@@ -5646,7 +5609,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             };
 
             // ──── 事件绑定 ────
-            searchBtn.onclick = () => { if (_hotActive) { _hotActive = false; Object.assign(hotBtn.style, _DEF_STYLE); _currentForceTags = null; } doSearch(1); };
+            searchBtn.onclick = () => { if(_historyMode){doSearch(1);return;} if (_hotActive) { _hotActive = false; Object.assign(hotBtn.style, _DEF_STYLE); _currentForceTags = null; } doSearch(1); };
 
 
             const goToLastPage = () => {
@@ -5779,6 +5742,8 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     _dbStatePage = saved.page;
                     _dbStateHot = !!saved.hot;
                     _dbStateTail = !!saved.tail;
+                    _historyQueryText=typeof saved.historyQuery==="string"?saved.historyQuery:"";
+                    _historySortMode=["latest","count","edited"].includes(saved.historySort)?saved.historySort:"latest";
                     searchInput.value = _dbStateInput;
                     _hotActive = _dbStateHot;
                     Object.assign(hotBtn.style, _hotActive ? _HOT_STYLE : _DEF_STYLE);
@@ -5787,7 +5752,8 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                     try { _dbRestoreSelection(JSON.parse(selWidget?.value || "{}")); } catch (_) {}
                 }
                 _dbReady = true;
-                doSearch(saved?.page || 1, saved ? saved.query : null, false, false, !!saved?.tail);
+                if(saved?.mode==="danbooru"){updateModeControls();doSearch(saved.page,saved.query,false,false,!!saved.tail,true);}
+                else openUsageHistory();
                 node.onResize?.();
             }, 100);
         };

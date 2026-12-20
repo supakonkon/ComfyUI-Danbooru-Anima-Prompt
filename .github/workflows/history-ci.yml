@@ -31,12 +31,13 @@ jobs:
           bash .github/ci-offline.sh python tests/test_default_mapping_sync.py
           bash .github/ci-offline.sh python tests/test_spc_tags.py
           bash .github/ci-offline.sh python tests/test_wd14_sidecar.py
+          bash .github/ci-offline.sh python tests/test_danbooru_favorites.py
 
       - name: History editor and preset UI contracts (offline)
         run: |
           node --input-type=module --check < js/danbooru_browser.js
           node --input-type=module --check < js/history_tag_editor.js
-          node --test tests/test_preset_lists.cjs tests/test_history_tag_editor.cjs
+          node --test tests/test_preset_lists.cjs tests/test_history_tag_editor.cjs tests/test_browser_history_view.cjs
 
 
   wd14-image:
@@ -47,3 +48,4 @@ jobs:
         run: docker build -t wd14-ci wd14_sidecar
       - name: Verify installed runtime and CPU provider
         run: docker run --rm wd14-ci python -c 'import onnxruntime as ort, numpy, PIL, huggingface_hub; assert "CPUExecutionProvider" in ort.get_available_providers()'
+

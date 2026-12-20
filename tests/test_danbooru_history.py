@@ -53,7 +53,16 @@ class ArchiveTests(unittest.TestCase):
         db._tensor_from_image_bytes = lambda raw: raw
         db._result_cache = {"old": True}
         db._result_cache_lock = threading.Lock()
-        db._get_blacklist_set = lambda: {"user_blocked", "censored"}
+        user_blocked = {"user_blocked"}
+        mandatory = {"censored"}
+        db._get_user_blacklist_set = lambda: user_blocked
+        db._get_mandatory_blacklist_set = lambda: mandatory
+        db._get_blacklist_set = lambda: user_blocked | mandatory
+        db.is_mandatory_blacklisted = lambda tag, blocked: tag in blocked or "censored" in tag.split("_")
+        def update(add, remove):
+            user_blocked.update(add)
+            user_blocked.difference_update(remove)
+        db.update_output_blacklist = update
         db.DanbooruBrowser = types.SimpleNamespace(_filter_groups=lambda groups, blocked: {
             k: [t for t in v if t not in blocked and "censored" not in t.split("_")]
             for k,v in groups.items()})
@@ -124,9 +133,7 @@ class ArchiveTests(unittest.TestCase):
 
     def test_global_blacklist_addition_does_not_mutate_original(self):
         h.prepare(123)
-        blocked = {"censored"}
-        self.db.add_output_blacklist = blocked.update
-        self.db._get_blacklist_set = lambda: blocked
+        blocked = self.db._get_user_blacklist_set()
         item = h.update_tags(123, blacklist_add=["test"])
         self.assertEqual(item["tags"], "1girl test")
         self.assertIn("test", item["classified"]["all"])
@@ -138,6 +145,14 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(h.read(123)["post"]["tag_string"], "1girl test")
         with self.assertRaises(ValueError):
             h.update_tags(123, blacklist_add=["not_registered"])
+        h.update_tags(123, blacklist_remove=["test", "censored"])
+        self.assertNotIn("test", self.db._get_blacklist_set())
+        self.assertIn("censored", self.db._get_blacklist_set())
+        p = self.prompt()
+        h.prepare_prompt(p)
+        entry = json.loads(p["87"]["inputs"]["selection_data"])["_archive"]["123"]
+        self.assertIn("test", entry["groups"]["all"])
+        self.assertEqual(h.read(123)["post"]["tag_string"], "1girl test")
 
     def test_lexical_search_does_not_wait_for_semantic_model(self):
         from archive_test_pkg import history_tag_search as search

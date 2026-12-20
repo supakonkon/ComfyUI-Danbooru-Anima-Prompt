@@ -36,12 +36,12 @@ class SidecarTests(unittest.TestCase):
             def get_inputs(self):
                 return [type("Input", (), {"name":"image"})()]
             def run(self, *args):
-                return [np.array([[.4,.99,.85,.01]], dtype=np.float32)]
+                return [np.array([[.4,.99,.85,0.0]], dtype=np.float32)]
         tagger.session = Session()
         buf = BytesIO()
         Image.new("RGB", (4, 4)).save(buf, "PNG")
         result = tagger.predict(buf.getvalue())
-        self.assertEqual([r["tag"] for r in result["tags"]], ["character","general"])
+        self.assertEqual([r["tag"] for r in result["tags"]], ["character","general","low"])
         self.assertEqual(result["backend"], "CPUExecutionProvider")
 
 if __name__ == "__main__":

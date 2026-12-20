@@ -7,10 +7,6 @@ import re
 import json
 import os
 import hashlib
-import threading
-import time
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 from .tag_utils import get_tag_categories_batch, classify_tags
 from . import user_tag_config as user_config
 
@@ -154,18 +150,6 @@ def _load_pattern_rules():
         return {}
 
 
-_DEFAULT_MAPPING_URL = ("https://raw.githubusercontent.com/supakonkon/"
-                        "ComfyUI-Danbooru-Anima-Prompt/main/py/default_tag_mappings.json")
-_DEFAULT_MAPPING_LOCK = threading.Lock()
-_DEFAULT_MAPPING_REMOTE = None
-_DEFAULT_MAPPING_ETAG = None
-_DEFAULT_MAPPING_NEXT_CHECK = 0.0
-_DEFAULT_MAPPING_WARNED = False
-_DEFAULT_MAPPING_ERROR = None
-_DEFAULT_MAPPING_BLOB = None
-_DEFAULT_MAPPING_LIMIT = 1024 * 1024
-
-
 def _load_local_default_mappings():
     fp = os.path.join(_my_dir(), "default_tag_mappings.json")
     with open(fp, "r", encoding="utf-8") as f:
@@ -173,59 +157,7 @@ def _load_local_default_mappings():
 
 
 def _load_default_mappings():
-    """Use the GitHub main dictionary; check on demand, no deploy or daemon.
-
-    Keep the last valid remote mapping in memory. Never modify the checked-out
-    repository file: it remains the offline fallback on a fresh start.
-    """
-    global _DEFAULT_MAPPING_REMOTE, _DEFAULT_MAPPING_ETAG
-    global _DEFAULT_MAPPING_NEXT_CHECK, _DEFAULT_MAPPING_WARNED
-    global _DEFAULT_MAPPING_ERROR, _DEFAULT_MAPPING_BLOB
-    if os.environ.get("ANIMA_DEFAULT_TAG_MAPPINGS_SYNC", "1") == "0":
-        return _load_local_default_mappings()
-    with _DEFAULT_MAPPING_LOCK:
-        now = time.monotonic()
-        if now >= _DEFAULT_MAPPING_NEXT_CHECK:
-            _DEFAULT_MAPPING_NEXT_CHECK = now + 60.0
-            headers = {"Accept": "application/json", "Cache-Control": "no-cache"}
-            if _DEFAULT_MAPPING_ETAG is not None:
-                headers["If-None-Match"] = _DEFAULT_MAPPING_ETAG
-            try:
-                with urlopen(Request(_DEFAULT_MAPPING_URL, headers=headers), timeout=2) as response:
-                    raw = response.read(_DEFAULT_MAPPING_LIMIT + 1)
-                    if len(raw) > _DEFAULT_MAPPING_LIMIT:
-                        raise ValueError("Default mapping exceeds size limit")
-                    mapping = json.loads(raw)
-                    if not isinstance(mapping, dict) or any(
-                            not isinstance(k, str) or not k or
-                            not isinstance(v, str) or v not in ALL_SUB_KEYS
-                            for k, v in mapping.items()):
-                        raise ValueError("Invalid default tag mapping schema")
-                    blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
-                    if blob != _DEFAULT_MAPPING_BLOB:
-                        print(f"[DanbooruAnima] Default tag mappings synced from GitHub main: {len(mapping)} entries, blob={blob}", flush=True)
-                    _DEFAULT_MAPPING_REMOTE = mapping
-                    _DEFAULT_MAPPING_BLOB = blob
-                    _DEFAULT_MAPPING_ETAG = response.headers.get("ETag")
-                    _DEFAULT_MAPPING_WARNED = False
-                    _DEFAULT_MAPPING_ERROR = None
-            except HTTPError as exc:
-                exc.close()
-                if exc.code != 304 or _DEFAULT_MAPPING_REMOTE is None:
-                    _DEFAULT_MAPPING_ERROR = f"HTTP {exc.code}"
-                    if not _DEFAULT_MAPPING_WARNED:
-                        print("[DanbooruAnima] Default mapping sync deferred:", exc.code, flush=True)
-                    _DEFAULT_MAPPING_WARNED = True
-                else:
-                    _DEFAULT_MAPPING_WARNED = False
-                    _DEFAULT_MAPPING_ERROR = None
-            except Exception as exc:
-                _DEFAULT_MAPPING_ERROR = type(exc).__name__
-                if not _DEFAULT_MAPPING_WARNED:
-                    print("[DanbooruAnima] Default mapping sync deferred:", type(exc).__name__, flush=True)
-                _DEFAULT_MAPPING_WARNED = True
-        if _DEFAULT_MAPPING_REMOTE is not None:
-            return dict(_DEFAULT_MAPPING_REMOTE)
+    """The deployed checkout is the baseline; NAS overrides remain separate."""
     return _load_local_default_mappings()
 
 
@@ -239,16 +171,8 @@ def default_mappings_revision():
 
 
 def default_mappings_status():
-    """Read the live effective dictionary, not the checkout's bundled fallback."""
+    """Keep the status API compatible, but never follow moving GitHub main."""
     mapping = _load_default_mappings()
-    enabled = os.environ.get("ANIMA_DEFAULT_TAG_MAPPINGS_SYNC", "1") != "0"
-    with _DEFAULT_MAPPING_LOCK:
-        remote = enabled and _DEFAULT_MAPPING_REMOTE is not None
-        if remote:
-            mapping = dict(_DEFAULT_MAPPING_REMOTE)
-        source = "github_main" if remote else "local"
-        error = _DEFAULT_MAPPING_ERROR if enabled else None
-        blob = _DEFAULT_MAPPING_BLOB if remote else None
     with user_config.LOCK:
         user_map = {user_config.normalize_tag(k): v for k, v in _load_user_mappings().items()}
         patterns = {user_config.normalize_tag(k): v for k, v in _load_pattern_rules().items()}
@@ -257,8 +181,8 @@ def default_mappings_status():
     patterned = sum(tag not in user_map and any(
         keyword in tag and cat in ALL_SUB_KEYS for keyword, cat in patterns.items())
         for tag in normalized)
-    return {"source": source, "sync_enabled": enabled, "sync_error": error,
-            "github_blob": blob, "entries": len(mapping), "revision": _mapping_revision(mapping),
+    return {"source": "local", "sync_enabled": False, "sync_error": None,
+            "github_blob": None, "entries": len(mapping), "revision": _mapping_revision(mapping),
             "user_overrides": direct, "pattern_overrides": patterned}
 
 

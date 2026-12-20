@@ -1767,6 +1767,20 @@ def register_routes():
             "level": body.get("level_string") or "",
         })
 
+    @PromptServer.instance.routes.post("/danbooru_anima/danbooru_favorite")
+    async def remote_favorite(request):
+        from .danbooru_favorites import favorite
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("Invalid favorite request")
+            result = await asyncio.to_thread(favorite, body.get("pid"), body.get("action", "status"))
+            return web.json_response({"success": True, **result})
+        except (TypeError, ValueError) as exc:
+            return web.json_response({"success": False, "error": str(exc)}, status=400)
+        except RuntimeError as exc:
+            return web.json_response({"success": False, "error": str(exc)}, status=502)
+
     # ── 标签收藏夹 API ─────────────────────────────────
 
     @PromptServer.instance.routes.get("/danbooru_anima/favorites")
@@ -2267,29 +2281,47 @@ _CENSORSHIP_WORDS = frozenset({
 _SETTINGS_WRITE_LOCK = threading.RLock()
 
 
-def add_output_blacklist(tags):
-    """Persist user exclusions without altering the archived source tags."""
+def _get_user_blacklist_set():
+    try:
+        raw = load_settings().get("blacklist_tags", "") or ""
+        return {user_config.normalize_tag(t) for t in raw.replace(",", " ").split()}
+    except Exception:
+        return set()
+
+
+def _get_mandatory_blacklist_set():
+    blocked = set(_DEFAULT_OUTPUT_BLACKLIST)
+    _, groups, _ = _load_tag_groups()
+    blocked.update(user_config.normalize_tag(t) for t in groups.get("censorship", []))
+    return blocked
+
+
+def is_mandatory_blacklisted(tag, mandatory):
+    tag = user_config.normalize_tag(tag)
+    return tag in mandatory or bool(_CENSORSHIP_WORDS.intersection(tag.split("_")))
+
+
+def update_output_blacklist(add=(), remove=()):
+    """Edit only the user's settings; mandatory exclusions cannot be removed."""
     with _SETTINGS_WRITE_LOCK:
         settings = load_settings()
         raw = settings.get("blacklist_tags", "") or ""
         old = {user_config.normalize_tag(t) for t in raw.replace(",", " ").split()}
-        settings["blacklist_tags"] = ", ".join(sorted(old | set(tags)))
-        if not save_settings(settings):
-            raise RuntimeError("Blacklist settings could not be saved")
-        user_config.clear_browser_cache()
+        new = (old | set(add)) - set(remove)
+        if new != old:
+            settings["blacklist_tags"] = ", ".join(sorted(new))
+            if not save_settings(settings):
+                raise RuntimeError("Blacklist settings could not be saved")
+            user_config.clear_browser_cache()
+
+
+def add_output_blacklist(tags):
+    update_output_blacklist(tags)
 
 
 def _get_blacklist_set():
     """Combine the upstream censorship group with mandatory and user exclusions."""
-    blocked = set(_DEFAULT_OUTPUT_BLACKLIST)
-    _, groups, _ = _load_tag_groups()
-    blocked.update(t.lower() for t in groups.get("censorship", []))
-    try:
-        raw = load_settings().get("blacklist_tags", "") or ""
-        blocked.update(t.strip().lower() for t in raw.replace(",", " ").split() if t.strip())
-    except Exception:
-        pass
-    return blocked
+    return _get_mandatory_blacklist_set() | _get_user_blacklist_set()
 
 class DanbooruBrowser:
     """

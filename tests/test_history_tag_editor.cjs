@@ -145,3 +145,19 @@ test("blacklist stages a global setting without deleting the source tag",async()
     assert.equal(draft.toggleBlacklist("blush"),true);
     assert.equal(draft.dirty(),false);
 });
+
+
+test("user blacklist removal is staged, mandatory exclusion survives",async()=>{
+    const {createHistoryTagDraft}=await load;
+    const draft=createHistoryTagDraft({tags:"blush censored",archived:true},[
+        description("blush","blacklisted",{is_user_blacklisted:true,is_blacklisted:true}),
+        description("censored","blacklisted",{is_mandatory_blacklisted:true,is_blacklisted:true})
+    ]);
+    assert.equal(draft.toggleBlacklist("censored"),false);
+    assert.equal(draft.toggleBlacklist("blush"),true);
+    assert.equal(draft.isBlacklisted("blush"),false);
+    assert.deepEqual(draft.payload().blacklist_remove,["blush"]);
+    assert.deepEqual(draft.payload().excluded_tags,[]);
+    assert.equal(draft.toggleBlacklist("blush"),true);
+    assert.equal(draft.dirty(),false);
+});

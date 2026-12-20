@@ -72,7 +72,7 @@ class BrowserOutputBlacklistTests(unittest.TestCase):
 
         source = ROOT / "py/danbooru_browser.py"
         parsed = ast.parse(source.read_text(encoding="utf-8"))
-        wanted = {"_get_blacklist_set", "_norm_pid", "_post_from_selection",
+        wanted = {"_get_blacklist_set", "_get_user_blacklist_set", "_get_mandatory_blacklist_set", "_norm_pid", "_post_from_selection",
                   "_post_tag_data", "_classify_post_tags", "_seed_post_cache", "_get_post_cached"}
         items = []
         for node in parsed.body:
