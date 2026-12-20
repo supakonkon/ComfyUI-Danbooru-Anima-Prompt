@@ -38,3 +38,14 @@ jobs:
           node --input-type=module --check < js/history_tag_editor.js
           node --test tests/test_preset_lists.cjs tests/test_history_tag_editor.cjs
 
+
+  wd14-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate sidecar Compose
+        run: docker compose -f compose.wd14.yaml config --quiet
+      - name: Build CPU-only WD14 image (no model download)
+        run: docker build -t wd14-ci wd14_sidecar
+      - name: Verify installed runtime and CPU provider
+        run: docker run --rm wd14-ci python -c 'import onnxruntime as ort, numpy, PIL, huggingface_hub; assert "CPUExecutionProvider" in ort.get_available_providers()'

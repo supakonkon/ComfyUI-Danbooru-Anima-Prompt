@@ -21,16 +21,22 @@ def japanese_labels():
     return labels
 
 
+def _index(names, japanese):
+    return [(tag, japanese.get(tag, ""), fold(tag).replace("_", " "),
+             fold(japanese.get(tag, ""))) for tag in names]
+
+
 def lexical_hits(query, names, japanese, limit=80):
+    return _rank(query, _index(names, japanese), limit)
+
+
+def _rank(query, index, limit):
     q = fold(query.strip()).replace("_", " ")
     terms = q.split()
     if not terms:
         return []
     results = []
-    for tag in names:
-        ja = japanese.get(tag, "")
-        en = fold(tag).replace("_", " ")
-        jp = fold(ja)
+    for tag, ja, en, jp in index:
         if not all(t in en or t in jp for t in terms):
             continue
         tokens = re.split(r"[\s()\-/]+", en)
@@ -41,11 +47,17 @@ def lexical_hits(query, names, japanese, limit=80):
     return [{"tag": t, "ja": ja} for _, _, t, ja in results[:limit]]
 
 
-def search(query):
+@lru_cache(maxsize=1)
+def _search_index():
     from . import tag_db
     ja = japanese_labels()
     names = set(tag_db.load_db() or {}) | set(ja)
-    found = lexical_hits(query, names, ja, limit=80)
+    return names, ja, _index(names, ja)
+
+
+def search(query):
+    names, ja, index = _search_index()
+    found = _rank(query, index, limit=80)
     semantic = False
     if query.strip():
         # Reuse an already-loaded semantic index; never trigger a large

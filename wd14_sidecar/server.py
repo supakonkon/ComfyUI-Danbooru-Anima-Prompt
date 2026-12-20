@@ -46,10 +46,10 @@ class Tagger:
         import onnxruntime as ort
         from huggingface_hub import hf_hub_download
         profile = MODEL_PROFILES[PROFILE]
-        # CPU is the verified deployment target. Provider selection is isolated
+        # CPU is the baseline deployment target. Provider selection is isolated
         # here so WebGPU/Vulkan can be qualified independently in future.
         if os.environ.get("WD14_BACKEND", "cpu") != "cpu":
-            raise RuntimeError("Only the CPU provider is qualified in this release")
+            raise RuntimeError("Only the CPU provider is supported in this release")
         revision = os.environ.get("WD14_MODEL_REVISION", "main")
         model = hf_hub_download(profile["repo"], profile["model"], revision=revision)
         labels = hf_hub_download(profile["repo"], profile["labels"], revision=revision)

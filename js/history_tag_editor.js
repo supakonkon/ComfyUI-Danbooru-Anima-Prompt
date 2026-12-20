@@ -518,7 +518,7 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
             setMessage(data.tags.length+" 件を候補に取得しました。クリックで登録できます。");
         });
     }
-    input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();fetchCandidates("paste",input.value);}});
+    input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();input.dispatchEvent(new Event("input"));}});
     input.addEventListener("input",()=>{
         clearTimeout(timer);const seq=++lookupSeq,q=input.value.trim();searchHits=new Set();render();
         if(!q)return;
