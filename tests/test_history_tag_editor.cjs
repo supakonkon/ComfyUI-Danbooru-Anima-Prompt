@@ -161,3 +161,28 @@ test("user blacklist removal is staged, mandatory exclusion survives",async()=>{
     assert.equal(draft.toggleBlacklist("blush"),true);
     assert.equal(draft.dirty(),false);
 });
+
+test("a literal custom tag is registered from search without dictionary hits or an early save",async()=>{
+    const {createHistoryTagDraft,manualTagFromQuery,registerManualTag}=await load;
+    const item={tags:"1girl",manual_tags:[],archived:true,manual_revision:7};
+    const draft=createHistoryTagDraft(item,[description("1girl","exists_in_post",{top_group:"count"})]);
+    assert.equal(manualTagFromQuery("  My Custom Tag \\(OC\\) "), "my_custom_tag_(oc)");
+    for(const invalid of ["","rating:explicit","tag_a,tag_b","tag_a;tag_b","x".repeat(257)])
+        assert.equal(manualTagFromQuery(invalid),null);
+    const requested=[];
+    const request=async(path,body)=>{
+        requested.push([path,body]);
+        return {tags:[description(body.text,"ok",{is_danbooru:false,auto_sub_category:null})]};
+    };
+    assert.equal(await registerManualTag(draft,"My Custom Tag \\(OC\\)",request),true);
+    assert.deepEqual(requested,[["/parse_tags",{source:"paste",text:"my_custom_tag_(oc)",single:true,min_confidence:0,allow_unarchived:true}]]);
+    assert.deepEqual(draft.payload().manual_tags,["my_custom_tag_(oc)"]);
+    assert.deepEqual(draft.payload().overrides,{"my_custom_tag_(oc)":"other"});
+    assert.deepEqual(item.manual_tags,[]);
+    assert.equal(draft.payload().expected_revision,7);
+    assert.equal(await registerManualTag(draft,"My Custom Tag \\(OC\\)",request),false);
+    assert.equal(requested.length,1);
+    await assert.rejects(registerManualTag(draft,"bad_tag",async()=>({tags:[description("different_tag")]})),/タグ名/);
+    assert.deepEqual(draft.payload().manual_tags,["my_custom_tag_(oc)"]);
+    assert.match(src,/自作タグとして登録:[^\n]+withBusy/);
+});

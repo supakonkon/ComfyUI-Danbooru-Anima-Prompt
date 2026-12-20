@@ -6,7 +6,7 @@ import "./00_anima_theme.js";
 import "./00_anima_fav_grid.js";
 import "./anima_collapse_outputs.js";
 import { openHistoryTagEditor as openHistoryTagEditorPanel } from "./history_tag_editor.js?v=6";
-import { ratingMode, ratingsFor, historyRows } from "./browser_history_view.js";
+import { ratingMode, ratingsFor, historyRows, bindHistoryFileDrop } from "./browser_history_view.js";
 // 模块级变量，跟踪事件监听器引用，避免 onNodeCreated 重复添加
 let _pageKeyHandlerInstalled = false;
 // 全局翻译缓存（跨节点共享，避免作用域问题）
@@ -3326,7 +3326,13 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 }catch(e){window.alert(e.message||String(e));}
             };
             modeBar.append(historyBtn,danbooruBtn);
-            searchBar.append(modeBar,searchInput,acList,searchBtn,refreshBtn,hotBtn,bmBtn,favBtn,remoteFavBtn,ratingBar);
+            const uploadHistoryBtn=$el("button",{type:"button",textContent:"＋ 画像を追加",title:"NASの履歴に画像を追加（ファイル選択またはこのブラウザへドロップ）",style:{padding:"8px 12px",borderRadius:"6px",cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}});
+            const repairHistoryBtn=$el("button",{type:"button",textContent:"原本不足を修復",title:"履歴の原画像を再取得（使用回数・タグは変更しません）",style:{display:"none",padding:"5px 9px",whiteSpace:"nowrap"}});
+            const uploadFile=$el("input",{type:"file",accept:"image/png,image/jpeg,image/webp,image/gif,image/avif",multiple:true});
+            uploadFile.style.display="none";
+            uploadHistoryBtn.onclick=()=>uploadFile.click();
+            uploadFile.onchange=()=>{uploadImages([...uploadFile.files]);uploadFile.value="";};
+            searchBar.append(modeBar,uploadHistoryBtn,uploadFile,repairHistoryBtn,searchInput,acList,searchBtn,refreshBtn,hotBtn,bmBtn,favBtn,remoteFavBtn,ratingBar);
             // 排序栏插入到搜索栏下方
             // 等 DOM 挂载后插入排序栏
             setTimeout(function(){if(searchBar.parentNode)searchBar.parentNode.insertBefore(sortBar, searchBar.nextSibling);}, 100);
@@ -3878,21 +3884,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             window._dbVisPollers.push(node._dbVisEntry);
             container.appendChild(fusionBar);
             container.appendChild(pageToolbar);
-            const historyControls = $el("div", {style:{display:"none",flexShrink:0,alignItems:"center",gap:"8px",padding:"5px 8px",flexWrap:"wrap",borderBottom:"1px solid var(--anima-line)"}});
-            const repairHistoryBtn = $el("button",{type:"button",textContent:"原本不足を修復",title:"履歴の原画像を再取得（使用回数・タグは変更しません）",style:{padding:"5px 9px",whiteSpace:"nowrap"}});
-            const uploadHistoryBtn=$el("button",{type:"button",textContent:"＋ 画像を追加",title:"画像を選択、または履歴グリッドにドロップ"});
-            const uploadFile=$el("input",{type:"file",accept:"image/png,image/jpeg,image/webp,image/gif,image/avif",multiple:true});
-            uploadFile.style.display="none";
-            uploadHistoryBtn.onclick=()=>uploadFile.click();
-            uploadFile.onchange=()=>{uploadImages([...uploadFile.files]);uploadFile.value="";};
-            historyControls.append(uploadHistoryBtn, repairHistoryBtn, uploadFile);
-            gridContainer.addEventListener("dragover",e=>{
-                if(_historyMode&&e.dataTransfer?.types?.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect="copy";}
-            });
-            gridContainer.addEventListener("drop",e=>{
-                if(_historyMode&&e.dataTransfer?.files?.length){e.preventDefault();uploadImages([...e.dataTransfer.files]);}
-            });
-            container.appendChild(historyControls);
+            const removeHistoryFileDrop=bindHistoryFileDrop(container,uploadImages);
             container.appendChild(gridContainer);
 
             // ═══════════ 底栏 ═══════════
@@ -5344,7 +5336,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
 
             let uploadingHistory=false;
             async function uploadImages(files){
-                if(!_historyMode||_historyLoading||uploadingHistory||!files.length)return;
+                if(uploadingHistory||!files.length)return;
                 uploadingHistory=true;uploadHistoryBtn.disabled=true;
                 const uploaded=[],failed=[];
                 try{
@@ -5357,15 +5349,20 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                             if(!response.ok||!data.success)throw Error(data.error||"HTTP "+response.status);
                             const item={...data.item,_archiveHistory:true};
                             uploaded.push(item);
-                            if(_historyMode){_historyRows=_historyRows.filter(p=>Number(p.id)!==Number(item.id));_historyRows.push(item);}
                         }catch(e){failed.push(file.name+": "+e.message);}
                     }
-                    if(_historyMode){
-                        _historyQueryText=searchInput.value="";_dbSaveState();showHistoryPage(1);
-                        pageInfo.textContent="画像登録 "+uploaded.length+" 件・失敗 "+failed.length+" 件";
-                        pageInfo.title=failed.join("\n");
-                        if(files.length===1&&uploaded.length)openHistoryTagEditor(uploaded[0]);
+                    if(uploaded.length){
+                        // Refresh after the writes, so an in-flight history load cannot erase the new rows.
+                        _historyQueryText="";
+                        await openUsageHistory();
+                        if(_historyMode){
+                            _historyQueryText=searchInput.value="";_dbSaveState();showHistoryPage(1);
+                            pageInfo.textContent="画像登録 "+uploaded.length+" 件・失敗 "+failed.length+" 件";
+                            pageInfo.title=failed.join("\n");
+                            if(files.length===1)openHistoryTagEditor(uploaded[0]);
+                        }
                     }
+                    if(failed.length)window.alert("画像登録 "+uploaded.length+" 件・失敗 "+failed.length+" 件\n"+failed.join("\n"));
                 }finally{uploadingHistory=false;uploadHistoryBtn.disabled=false;uploadHistoryBtn.textContent="＋ 画像を追加";}
             }
 
@@ -5509,7 +5506,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             function leaveHistoryMode() {
                 _historyQueryText=searchInput.value;
                 _historyMode=false;_historyLoading=false;_historyRows=[];_historyError="";
-                historyControls.style.display="none";updateModeControls();_dbSaveState();
+                repairHistoryBtn.style.display="none";updateModeControls();_dbSaveState();
                 gridContainer.style.gridTemplateColumns="repeat(auto-fill, minmax(min(150px, 100%), 1fr))";
                 jumpBtn.disabled=false;_lastArchiveImagePost=null;
             }
@@ -5528,7 +5525,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
                 _historyMode=true;_historyLoading=true;_historyError="";_historyRows=[];
                 isLoading=false;searchBtn.textContent="🔍";
                 updateModeControls();_dbSaveState();
-                historyControls.style.display="flex";repairHistoryBtn.disabled=true;
+                repairHistoryBtn.style.display="";repairHistoryBtn.disabled=true;
                 gridContainer.style.gridTemplateColumns = "repeat(auto-fill, minmax(min(220px, 100%), 1fr))";
                 gridContainer.querySelectorAll("img").forEach(im => _dbIO.unobserve(im));
                 sortBar.style.display="flex";
@@ -5708,6 +5705,7 @@ if (pgNext && !pgNext.disabled) { if (activeMain === 'tags') _tagPage++; else _i
             }
             const _dbPreviousRemoved = node.onRemoved;
             node.onRemoved = function () {
+                removeHistoryFileDrop();
                 _dbCloseImagePreview();
                 _dbHideHover();
                 for(const event of _dbHoverEvents)gridContainer.removeEventListener(event,_dbHideHover,true);

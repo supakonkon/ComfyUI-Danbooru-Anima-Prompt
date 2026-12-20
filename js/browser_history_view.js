@@ -33,3 +33,30 @@ export function historyRows(rows,mode,query,rating="all",translate=()=> ""){
         return terms.every(t=>haystack.includes(t));
     }).sort((a,b)=>(mode==="count"?count(b)-count(a)||latest(a,b):mode==="edited"?edited(a,b)||latest(a,b):latest(a,b)||count(b)-count(a))||Number(b.id)-Number(a.id));
 }
+
+// File drops onto this browser belong to history, not ComfyUI's canvas importer.
+// Use window capture before canvas/document handlers, without hijacking drops elsewhere.
+export function bindHistoryFileDrop(container,onFiles,root=window){
+    const owns=e=>container.isConnected!==false&&
+        (e.composedPath?.().includes(container)||(e.target?.nodeType&&container.contains(e.target)));
+    const isFile=e=>Array.from(e.dataTransfer?.types||[]).includes("Files")||!!e.dataTransfer?.files?.length;
+    const intercept=e=>{
+        if(!owns(e)||!isFile(e))return false;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        return true;
+    };
+    const dragover=e=>{if(intercept(e))e.dataTransfer.dropEffect="copy";};
+    const drop=e=>{
+        if(!intercept(e))return;
+        const files=Array.from(e.dataTransfer?.files||[]);
+        if(files.length)onFiles(files);
+    };
+    root.addEventListener("dragover",dragover,true);
+    root.addEventListener("drop",drop,true);
+    return ()=>{
+        root.removeEventListener("dragover",dragover,true);
+        root.removeEventListener("drop",drop,true);
+    };
+}

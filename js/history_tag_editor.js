@@ -15,6 +15,23 @@ const INVALID = new Set(["rating","invalid"]);
 const normalized = value => String(value ?? "").normalize("NFKC").trim().toLowerCase()
     .replace(/\\([()_])/g,"$1").replace(/\s+/g,"_");
 const sameSet = (a,b) => a.size===b.size && [...a].every(t=>b.has(t));
+// The dictionary is an autocomplete source, not a registration whitelist.
+export function manualTagFromQuery(value){
+    const tag=normalized(value);
+    return tag&&[...tag].length<=256&&!/[,;、\s\x00-\x1f\x7f]/u.test(tag)&&!tag.startsWith("rating:")?tag:null;
+}
+
+export async function registerManualTag(draft, value, request){
+    const tag=manualTagFromQuery(value);
+    if(!tag||draft.active(tag))return false;
+    const data=await request("/parse_tags",{source:"paste",text:tag,single:true,min_confidence:0,allow_unarchived:true});
+    const row=(data.tags||[]).find(r=>normalized(r.tag)===tag);
+    if(!row||INVALID.has(row.status))throw Error("タグ名を確認してください。");
+    // Only the explicit Add click stages this row; the archive/config remain untouched until Save.
+    draft.merge([row],"手入力");
+    return draft.add(tag,0);
+}
+
 
 export function createHistoryTagDraft(item, descriptions) {
     const original=new Set((Array.isArray(item.tags)?item.tags:String(item.tags||"").split(/\s+/)).map(normalized).filter(Boolean));
@@ -500,6 +517,19 @@ export function openHistoryTagEditor({post,imageSources,translationFor,request,l
         if(q){
             const rank=new Map([...searchHits].map((t,i)=>[t,i]));
             filtered.sort((a,b)=>(rank.get(a)??Infinity)-(rank.get(b)??Infinity));
+        }
+        const literal=manualTagFromQuery(input.value);
+        if(literal&&!draft.active(literal)&&!filtered.includes(literal)){
+            const custom=btn("＋ 自作タグとして登録: "+literal,()=>withBusy(async()=>{
+                if(!await registerManualTag(draft,literal,request)){
+                    setMessage("登録できません（追加上限 200 件、または登録済み）。",true);return;
+                }
+                setMessage(literal+" を追加しました。保存で反映されます。");
+            }));
+            custom.disabled=busy;
+            custom.title="辞書にないタグも登録できます。スペースはアンダースコアに変換されます。";
+            custom.style.cssText="align-self:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;margin-bottom:8px";
+            candidates.append(custom);
         }
         if(filtered.length){
             const chips=el("div","db-he-chips");for(const tag of filtered)chips.append(candidateChip(tag));candidates.append(chips);

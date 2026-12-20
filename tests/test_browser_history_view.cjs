@@ -20,3 +20,46 @@ test("history uses effective tags, Japanese aliases, ID, and real use dates/coun
     assert.equal(ratingMode(false,["general","explicit"]),"all");
     assert.deepEqual(ratingsFor("non_explicit"),["general","sensitive","questionable"]);
 });
+
+test("history file drop intercepts before the canvas importer and leaves other drops alone",async()=>{
+    const {bindHistoryFileDrop}=await load;
+    const listeners=new Map(),root={
+        addEventListener(type,fn,capture){assert.equal(capture,true);listeners.set(type,fn);},
+        removeEventListener(type,fn,capture){assert.equal(capture,true);assert.equal(listeners.get(type),fn);listeners.delete(type);}
+    };
+    const container={isConnected:true,contains:()=>false},uploads=[];
+    const remove=bindHistoryFileDrop(container,files=>uploads.push(files),root);
+    const file={name:"original.png"};
+    function event(inside,types,files=[]){
+        const calls=[];
+        return {calls,composedPath:()=>inside?[container,root]:[root],dataTransfer:{types,files},
+            preventDefault:()=>calls.push("default"),stopPropagation:()=>calls.push("propagation"),
+            stopImmediatePropagation:()=>calls.push("immediate")};
+    }
+    const over=event(true,["Files"]);
+    listeners.get("dragover")(over);
+    assert.deepEqual(over.calls,["default","propagation","immediate"]);
+    assert.equal(over.dataTransfer.dropEffect,"copy");
+    assert.deepEqual(uploads,[]);
+    const inside=event(true,["Files"],[file]);
+    listeners.get("drop")(inside);
+    assert.deepEqual(inside.calls,["default","propagation","immediate"]);
+    assert.deepEqual(uploads,[[file]]);
+    for(const ignored of [event(false,["Files"],[file]),event(true,["text/plain"])]){
+        listeners.get("drop")(ignored);
+        assert.deepEqual(ignored.calls,[]);
+    }
+    container.isConnected=false;
+    listeners.get("drop")(event(true,["Files"],[file]));
+    assert.deepEqual(uploads,[[file]]);
+    remove();
+    assert.equal(listeners.size,0);
+});
+
+test("image upload is an always-visible toolbar action, not an extra history-only row",()=>{
+    const browser=fs.readFileSync(path.join(__dirname,"../js/danbooru_browser.js"),"utf8");
+    assert.match(browser,/searchBar\.append\(modeBar,uploadHistoryBtn,uploadFile,repairHistoryBtn,/);
+    assert.match(browser,/bindHistoryFileDrop\(container,uploadImages\)/);
+    assert.match(browser,/removeHistoryFileDrop\(\);/);
+    assert.doesNotMatch(browser,/if\(!_historyMode\|\|_historyLoading\|\|uploadingHistory/);
+});
