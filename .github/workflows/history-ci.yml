@@ -37,7 +37,7 @@ jobs:
         run: |
           node --input-type=module --check < js/danbooru_browser.js
           node --input-type=module --check < js/history_tag_editor.js
-          node --test tests/test_preset_lists.cjs tests/test_history_tag_editor.cjs tests/test_browser_history_view.cjs
+          node --test tests/test_preset_lists.cjs tests/test_history_tag_editor.cjs tests/test_browser_history_view.cjs tests/test_modal_queue_batch.cjs
 
 
   wd14-image:

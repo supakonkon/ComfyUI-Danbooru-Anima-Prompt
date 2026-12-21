@@ -6,7 +6,7 @@ import { app } from "/scripts/app.js";
 // 堵住时，这些点击要等加载完才序列化，读到的是当时的 live widget，于是一整批
 // 都变成最后一张图。这里在点击时压栈，序列化时弹出并写回 prompt。
 (function installAnimaQueueSnapshot() {
-    var SNAP_V = 4;
+    var SNAP_V = 5;
     if (app.__animaQueueSnapV >= SNAP_V) return;
     var TARGET = { DanbooruBrowser: 1, GelbooruBrowser: 1 };
     var KEYS = ["selection_data", "_tag_fusion", "node_settings"];
@@ -33,10 +33,10 @@ import { app } from "/scripts/app.js";
         }
     }
 
-    function browserNodes() {
+    function browserNodes(graph) {
         var out = [];
         var all = [];
-        walkNodes(app.rootGraph || app.graph, all, new Set());
+        walkNodes(graph || app.rootGraph || app.graph, all, new Set());
         for (var i = 0; i < all.length; i++) {
             if (TARGET[nodeClass(all[i])]) out.push(all[i]);
         }
@@ -58,9 +58,9 @@ import { app } from "/scripts/app.js";
         try { return JSON.parse(JSON.stringify(v)); } catch (e) { return v; }
     }
 
-    function captureLive() {
+    function captureLive(graph) {
         var snap = {};
-        var nodes = browserNodes();
+        var nodes = browserNodes(graph);
         for (var i = 0; i < nodes.length; i++) {
             var n = nodes[i];
             var rec = {};
@@ -93,9 +93,9 @@ import { app } from "/scripts/app.js";
         return out;
     }
 
-    function applySnap(snap) {
+    function applySnap(snap, graph) {
         if (!snap) return;
-        var nodes = browserNodes();
+        var nodes = browserNodes(graph);
         for (var i = 0; i < nodes.length; i++) {
             var n = nodes[i];
             var rec = snap[String(n.id)];
@@ -110,9 +110,9 @@ import { app } from "/scripts/app.js";
         }
     }
 
-    function restoreSelective(applied, backup) {
+    function restoreSelective(applied, backup, graph) {
         if (!applied || !backup) return;
-        var nodes = browserNodes();
+        var nodes = browserNodes(graph);
         for (var i = 0; i < nodes.length; i++) {
             var n = nodes[i];
             var id = String(n.id);
@@ -192,8 +192,8 @@ import { app } from "/scripts/app.js";
         w.__animaSnapSerV = SNAP_V;
     }
 
-    function armAll() {
-        var nodes = browserNodes();
+    function armAll(graph) {
+        var nodes = browserNodes(graph);
         for (var i = 0; i < nodes.length; i++) {
             var wm = widgetMap(nodes[i]);
             for (var k = 0; k < KEYS.length; k++) {
@@ -202,8 +202,8 @@ import { app } from "/scripts/app.js";
         }
     }
 
-    function queueEachPlans(baseSnap) {
-        var nodes = browserNodes();
+    function queueEachPlans(baseSnap, graph) {
+        var nodes = browserNodes(graph);
         var lists = [];
         var n = 0;
         for (var i = 0; i < nodes.length; i++) {
@@ -253,6 +253,61 @@ import { app } from "/scripts/app.js";
         return 1;
     }
 
+    // Reuse the native counter and native Queue. No DOM replacements and no
+    // second API submission path. Only full runs with a connected, enabled
+    // Modal Generate reinterpret the counter as an image batch size.
+    function hasModalGenerate(graph, seen) {
+        if (!graph || seen.has(graph)) return false;
+        seen.add(graph);
+        for (var node of graph._nodes || graph.nodes || []) {
+            if (!node || node.mode === 2 || node.mode === 4) continue;
+            if (nodeClass(node) === "ModalGenerate" &&
+                (node.outputs || []).some(o => o && o.links && o.links.length)) return true;
+            if (node.subgraph && hasModalGenerate(node.subgraph, seen)) return true;
+        }
+        return false;
+    }
+
+    function modalCountFor(args, graph, count) {
+        var opts = args[2];
+        if (Array.isArray(opts) ? opts.length : opts && opts.queueNodeIds && opts.queueNodeIds.length)
+            return null; // partial execution keeps native scope/count semantics
+        if (!hasModalGenerate(graph, new Set())) return null;
+        if (!Number.isSafeInteger(count) || count < 1 || count > 4096)
+            throw new Error("Modal batch size must be between 1 and 4096.");
+        return count;
+    }
+
+    function patchModalCount(result, count) {
+        if (count === null) return;
+        var output = result && result.output;
+        var applied = false;
+        for (var entry of Object.values(output || {})) {
+            if (entry && entry.class_type === "ModalGenerate" && entry.inputs) {
+                entry.inputs.batch_size = count;
+                // The toolbar is authoritative even on old workflows with an
+                // explicit Init Repeat. Zero means use the same Batch Size.
+                if (Object.prototype.hasOwnProperty.call(entry.inputs, "init_repeat"))
+                    entry.inputs.init_repeat = 0;
+                applied = true;
+            }
+        }
+        if (!applied) throw new Error("Modal Generate is no longer in the submitted workflow. Run again.");
+    }
+
+    function pushSnapshot(graph, snapshot, count) {
+        snaps.push({graph: graph, snapshot: snapshot, modalCount: count});
+    }
+
+    function takeSnapshot(graph) {
+        // Native v1.61.21 queueItems uses LIFO and checks the queued graph.
+        // Never consume another workflow's snapshot if the tab changed.
+        for (var i = snaps.length - 1; i >= 0; --i) {
+            if (snaps[i].graph === graph) return snaps.splice(i, 1)[0];
+        }
+        return null;
+    }
+
     function install() {
         if (installed || app.__animaQueueSnapV >= SNAP_V) return;
         if (typeof app.queuePrompt !== "function" || typeof app.graphToPrompt !== "function") return;
@@ -262,16 +317,18 @@ import { app } from "/scripts/app.js";
 
         var origQP = app.queuePrompt;
         app.queuePrompt = async function animaQueueSnapQP() {
-            armAll();
+            var graph = app.rootGraph || app.graph;
+            armAll(graph);
             var batchCount = getBatchCount(arguments);
-            var base = captureLive();
-            var plans = queueEachPlans(base);
+            var modalCount = modalCountFor(arguments, graph, batchCount);
+            var base = captureLive(graph);
+            var plans = queueEachPlans(base, graph);
+            var opts = arguments.length >= 3 ? arguments[2] : {};
+            var number = arguments[0];
             if (plans && plans.length > 1) {
-                var opts = arguments.length >= 3 ? arguments[2] : {};
-                var number = arguments[0];
                 var last = null;
                 for (var i = 0; i < plans.length; i++) {
-                    snaps.push(plans[i]);
+                    pushSnapshot(graph, plans[i], modalCount);
                     depth++;
                     try {
                         last = await origQP.call(this, number, 1, opts);
@@ -282,9 +339,11 @@ import { app } from "/scripts/app.js";
                 }
                 return last;
             }
-            for (var b = 0; b < batchCount; b++) snaps.push(cloneSnap(base));
+            var queueCount = modalCount === null ? batchCount : 1;
+            for (var b = 0; b < queueCount; b++) pushSnapshot(graph, cloneSnap(base), modalCount);
             depth++;
             try {
+                if (modalCount !== null) return await origQP.call(this, number, 1, opts);
                 return await origQP.apply(this, arguments);
             } finally {
                 depth--;
@@ -294,22 +353,26 @@ import { app } from "/scripts/app.js";
 
         var origG2P = app.graphToPrompt;
         app.graphToPrompt = async function animaQueueSnapG2P() {
-            var applied = null;
+            var graph = arguments[0] || app.rootGraph || app.graph;
+            var record = depth > 0 ? takeSnapshot(graph) : null;
+            var applied = record && record.snapshot;
             var backup = null;
             var prevSnap = activeSnap;
-            if (depth > 0 && snaps.length) {
-                applied = snaps.pop();
+            if (applied) {
                 activeSnap = applied;
-                backup = captureLive();
-                applySnap(applied);
+                backup = captureLive(graph);
+                applySnap(applied, graph);
             }
             try {
                 var result = await origG2P.apply(this, arguments);
-                if (applied) patchOutput(result, applied);
+                if (record) {
+                    patchOutput(result, applied);
+                    patchModalCount(result, record.modalCount);
+                }
                 return result;
             } finally {
                 activeSnap = prevSnap;
-                if (applied && backup) restoreSelective(applied, backup);
+                if (applied && backup) restoreSelective(applied, backup, graph);
             }
         };
 
