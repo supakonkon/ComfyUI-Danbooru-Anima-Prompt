@@ -11,9 +11,14 @@ Compose project. Preserve the existing application service and mounts.
 The same network namespace allows the ComfyUI process to contact the
 sidecar at `127.0.0.1:8190` without publishing a port.
 
-Use the existing dedicated POSIX dataset `/mnt/HGST_4T/Models/wd14`,
-mounted as `/models` for UID/GID 3000. Do not change ownership or ACLs of a
-shared image-model dataset. The NAS deployment uses an inline Dockerfile
+Use the existing dedicated dataset `/mnt/HGST_4T/Models/wd14`, mounted
+as `/models` for UID/GID 3000. If this path is inside an NFSv4 ACL SMB
+share, use NFSv4 ACL with `aclmode=passthrough` (TrueNAS Apps preset),
+not a POSIX child dataset. Do not create a POSIX mountpoint below the
+SMB share, change the parent ACL, migrate model files, or overwrite existing
+file permissions. An existing POSIX child requires an audited, in-place
+ACL-type repair preserving ownership, effective permissions, and file paths;
+do not silently change its ACL type or recursively chmod/chown it during deployment. The NAS deployment uses an inline Dockerfile
 and the pinned `server.py` in the existing Dockge stack; it must not depend
 on a custom-node checkout path as a host build context. The `wd14`
 service remains visible in Dockge with its own status and logs.
